@@ -32,8 +32,18 @@
 set -euo pipefail
 
 TILT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DST="${PUBLISH_DIR:-$(cd "$TILT_ROOT/.." && pwd)/Pole_tilt}"
+_parent="$(cd "$TILT_ROOT/.." && pwd)"
 MARKER=".publish-target"
+
+# 发布副本默认是 Tilt/ 的同级目录,名字跟着 GitHub 仓库走(Pole_tilt / pole-tilt),
+# 用标记文件认,不写死。
+if [[ -n "${PUBLISH_DIR:-}" ]]; then
+    DST="$PUBLISH_DIR"
+elif [[ -f "$_parent/Pole_tilt/$MARKER" ]]; then
+    DST="$_parent/Pole_tilt"
+else
+    DST="$_parent/pole-tilt"
+fi
 
 DRY_RUN=0
 PRUNE=0
