@@ -114,9 +114,19 @@ MQ 那条路还需要 **algorithm-sdk**(平台内部提供的 MQ 客户端,不�
 | 杆塔 | `src/wordlists/pole_utility.txt` | `Utility pole` |
 | 地面 | `src/wordlists/ground_default.txt` | `ground` / `land` / `floor` |
 
-> 根目录还有 `Utility Pole.txt`(`silver stick`)和 `ground.txt`(`sponge`)——
-> 那两个是**另一套口径**,在这批杆塔照片上掩码命中 0 像素,跑不出角度。
-> 仓库里两份都保留,只是**默认走上面那两份**。
+> 仓库里一共有 6 份词表,内容分两套:
+>
+> | 文件 | 词 | 说明 |
+> | --- | --- | --- |
+> | `src/wordlists/pole_utility.txt` | `Utility pole` | **默认走这个** |
+> | `src/wordlists/ground_default.txt` | `ground` / `land` / `floor` | **默认走这个** |
+> | `src/wordlists/Utility Pole.txt` | `Utility pole` | 同上,另一份文件名 |
+> | `src/wordlists/ground.txt` | `ground` / `land` / `floor` | 同上,另一份文件名 |
+> | 根目录 `Utility Pole.txt` | `silver stick` | 另一套口径 |
+> | 根目录 `ground.txt` | `sponge` | 另一套口径 |
+>
+> 根目录那两个(`silver stick` / `sponge`)在杆塔照片上**掩码命中 0 像素**,跑不出角度。
+> 六个文件**原样保留**,只是**默认走上面标「默认走这个」的两份**。
 
 ---
 
