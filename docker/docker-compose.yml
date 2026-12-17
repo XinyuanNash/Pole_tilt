@@ -1,0 +1,155 @@
+services:
+  tilt:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.tilt
+    image: tilt:v1
+    container_name: tilt
+    # 本机 nvidia runtime 是默认 runtime(见 docker info),GPU 直接可用
+    runtime: nvidia
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      TILT_ROOT: /tilt
+      TILT_SRC: /tilt/src
+      PYTHONPATH: /tilt/src/sam3:/tilt/src/vggt/vggt-omega:/tilt/src/sam3/sam3API
+      SAM3_PKG_PATH: /tilt/src/sam3
+      SAM3_CHECKPOINT: /tilt/src/sam3/facebook/sam3/sam3.pt
+      SAM3_BPE: /tilt/src/sam3/sam3/assets/bpe_simple_vocab_16e6.txt.gz
+      VGGT_CHECKPOINT: /tilt/src/vggt/vggt-omega/weight/vggt_omega_1b_512.pt
+      GSCLEAN_HOME: /tilt/src/gsclean
+    volumes:
+      # 源码实时挂载:改 Tilt/src 里的东西立刻在容器里生效(权重也在 src/ 下)
+      - ../src:/tilt/src
+      # 脚本也挂进来:scripts/ 原本是烤进镜像的,改宿主机的脚本容器里看不到 →
+      # 会和 bind mount 过来的新代码对不上(踩过:旧脚本读新 result.json 直接 KeyError)
+      - ../scripts:/tilt/scripts
+      # 运行产物
+      - ../work:/tilt/work
+      # 词表(文件名带空格,必须加引号)+ 示例数据
+      - "../Utility Pole.txt:/tilt/wordlists/Utility Pole.txt:ro"
+      - "../ground.txt:/tilt/wordlists/ground.txt:ro"
+      - ../data:/tilt/data:ro
+    ports:
+      # 宿主机 8004 已被别人占用(SAM3 服务),所以 Tilt 的 SAM3 用 8001
+      - "8001:8001"   # SAM3 FastAPI
+      - "8112:8112"   # gsclean FastAPI
+      - "7860:7860"   # VGGT Gradio demo
+    shm_size: "8gb"
+    stdin_open: true
+    tty: true
+    working_dir: /tilt/src/gsclean
+    command: ["shell"]
+
+  # 杆塔倾斜角 API:图片目录 → SAM3 词表分割 → 点云清洗 → 地面定上方向 → 倾斜角
+  # 单独一个服务的原因:这条管线要同时吃 SAM3(3.45G)+ VGGT(4.58G) 权重,
+  # 塞进上面任何一个服务都会跟它抢显存。
+  tilt-api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.tilt
+    image: tilt:v1
+    container_name: tilt-api
+    runtime: nvidia
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      TILT_ROOT: /tilt
+      TILT_SRC: /tilt/src
+      PYTHONPATH: /tilt/src:/tilt/src/sam3:/tilt/src/vggt/vggt-omega:/tilt/src/sam3/sam3API
+      SAM3_PKG_PATH: /tilt/src/sam3
+      SAM3_CHECKPOINT: /tilt/src/sam3/facebook/sam3/sam3.pt
+      SAM3_BPE: /tilt/src/sam3/sam3/assets/bpe_simple_vocab_16e6.txt.gz
+      VGGT_ROOT: /tilt/src/vggt/vggt-omega
+      VGGT_CHECKPOINT: /tilt/src/vggt/vggt-omega/weight/vggt_omega_1b_512.pt
+      GSCLEAN_HOME: /tilt/src/gsclean
+      # GPU0 被 8005 的 3dgs 服务占着、GPU2 被 8011 占着 → 这边钉到 GPU1
+      CUDA_VISIBLE_DEVICES: "${TILT_API_GPU:-1}"
+      TILT_POLE_VOCAB: "/tilt/wordlists/Utility Pole.txt"
+      TILT_GROUND_VOCAB: "/tilt/wordlists/ground.txt"
+    volumes:
+      - ../src:/tilt/src
+      # 脚本也挂进来(和上面 tilt 服务一样:宿主机改完立刻生效,不用重建镜像)
+      - ../scripts:/tilt/scripts
+      - ../work:/tilt/work
+      # 词表在 Tilt 根目录,默认不挂进容器 → 这里补上(文件名带空格,必须加引号)
+      - "../Utility Pole.txt:/tilt/wordlists/Utility Pole.txt:ro"
+      - "../ground.txt:/tilt/wordlists/ground.txt:ro"
+      # 示例数据(Tilt/data/pole1/images)
+      - ../data:/tilt/data:ro
+    ports:
+      - "8012:8012"   # 倾斜角 API
+    shm_size: "8gb"
+    stdin_open: true
+    tty: true
+    working_dir: /tilt/src
+    # 直接起 uvicorn:entrypoint 对未知 mode 会 exec 掉,所以不需要重建镜像。
+    # 镜像重建之后可以改成 command: ["tilt-api"](entrypoint.sh 里已经有这个 mode)。
+    command: ["uvicorn", "tilt_api.app:app", "--host", "0.0.0.0", "--port", "8012"]
+
+  # 杆塔倾斜角 MQ worker:消费算法平台的任务队列 → 从 Redis 取这一串帧 →
+  # 跑倾斜管线 → 把 API 的 result 字段塞进 data.results 投回结果队列。
+  #
+  # ⚠️ 和 tilt-api 一样吃 SAM3(3.3G)+ VGGT(4.4G) 权重,**不能同卡并行**。
+  #    默认钉到 GPU1(和 tilt-api 同一张)—— 两者别同时跑,
+  #    或者给 worker 单独一张卡:
+  #        TILT_WORKER_GPU=2 docker-compose up -d tilt-worker
+  # ⚠️ 和交付给平台的镜像(见 docker/Dockerfile.worker)不是一回事:
+  #    这里用 tilt:v1-sdk(纯环境 + SDK 依赖),代码靠 bind mount —— 改代码立刻生效;
+  #    平台那边是自包含镜像(代码烤进去),28G。
+  tilt-worker:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.sdk
+    image: tilt:v1-sdk
+    container_name: tilt-worker
+    runtime: nvidia
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      TILT_ROOT: /tilt
+      TILT_SRC: /tilt/src
+      # /tilt/sdk 是 algorithm_sdk 所在目录(vendor/algorithm_sdk 挂上来)
+      PYTHONPATH: /tilt/src:/tilt/sdk:/tilt/src/sam3:/tilt/src/vggt/vggt-omega:/tilt/src/sam3/sam3API
+      SAM3_PKG_PATH: /tilt/src/sam3
+      SAM3_CHECKPOINT: /tilt/src/sam3/facebook/sam3/sam3.pt
+      SAM3_BPE: /tilt/src/sam3/sam3/assets/bpe_simple_vocab_16e6.txt.gz
+      VGGT_ROOT: /tilt/src/vggt/vggt-omega
+      VGGT_CHECKPOINT: /tilt/src/vggt/vggt-omega/weight/vggt_omega_1b_512.pt
+      GSCLEAN_HOME: /tilt/src/gsclean
+      # GPU0 被 8005 的 3dgs 占着、GPU2 被 8011 占着 → 默认钉 GPU1
+      CUDA_VISIBLE_DEVICES: "${TILT_WORKER_GPU:-1}"
+      # 平台下发的配置(Redis / RabbitMQ)。本地没有就 cp 样例文件过来:
+      #   cp algorithm.config.example.yaml algorithm.config.yaml
+      ALGORITHM_CONFIG: /etc/algorithm/config.yaml
+      # worker 的词表:容器 env 指的那两份是用户改过的(silver stick / sponge),
+      # 在杆塔照片上掩码像素为 0 → 跑不出角度。worker 走的是 src/wordlists 下
+      # 的 pole_utility.txt / ground_default.txt,这里只是显式写出来备查。
+      TILT_WORKER_POLE_VOCAB: /tilt/src/wordlists/pole_utility.txt
+      TILT_WORKER_GROUND_VOCAB: /tilt/src/wordlists/ground_default.txt
+    volumes:
+      - ../src:/tilt/src
+      - ../scripts:/tilt/scripts
+      - ../work:/tilt/work
+      # algorithm_sdk:宿主机改了立刻生效,不用重建镜像
+      - ../vendor/algorithm_sdk:/tilt/sdk/algorithm_sdk:ro
+      # 平台配置(只读)。文件不存在的话 compose 会报挂载错误 —— 先 cp 样例:
+      #   cp algorithm.config.example.yaml algorithm.config.yaml
+      - ./algorithm.config.yaml:/etc/algorithm/config.yaml:ro
+      # 日志(SDK 往 /var/log/algorithm 写)
+      - ../work/log:/var/log/algorithm
+    shm_size: "8gb"
+    stdin_open: true
+    tty: true
+    working_dir: /tilt/src
+    # entrypoint.sh 里的 tilt-worker mode → python -m tilt_api.worker
+    command: ["tilt-worker"]
+    # 线和 tilt-api 互斥:两张卡的话把它注释掉再起 worker
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+

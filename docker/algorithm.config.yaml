@@ -1,0 +1,45 @@
+# =============================================================================
+# 杆塔倾斜角 worker 的算法平台配置**样例**。
+#
+# 平台侧生成的正式配置在 <BASE_CONFIG_PATH>/<容器名>/configs/config.yaml,
+# 启动容器时只读挂到 /etc/algorithm/config.yaml。SDK 从这个路径读
+# (也可以用环境变量 ALGORITHM_CONFIG 换路径)。
+#
+# 本机联调:cp algorithm.config.example.yaml algorithm.config.yaml,
+# 改里面的 redis / rabbitmq 地址,然后
+#     docker-compose up -d tilt-worker
+#
+# ⚠️ redis.db 必须和**平台存图**时用的那个 db 一致 —— 取不到图会直接失败。
+# ⚠️ rabbitmq.password 由平台注入,不要把真密码提交进仓库。
+# =============================================================================
+
+redis:
+  host: "127.0.0.1"
+  port: 6379
+  password: null          # 没设密码就保持 null
+  db: 0                   # 必须和平台存图时的 db 一致
+  socket_timeout: 10
+
+rabbitmq:
+  host: "127.0.0.1"
+  port: 5672
+  username: "guest"
+  password: "guest"
+  virtual_host: "/"
+  task_queue: "algorithm_platform.task.pole_tilt_01"
+  result_queue: "algorithm_platform.task.pole_tilt_01.result"
+  consumer_tag: "pole_tilt_worker_01"
+  heartbeat: 60
+  socket_timeout: 10
+  operation_timeout: 30
+  publish_timeout: 10
+
+runtime:
+  container_name: "pole_tilt_worker_01"   # 平台实例化时填真实容器名
+  health_ttl: 5
+  stale_after: 60
+
+# 不调远端模型(推理全在本地 GPU 上跑),这一段可以整个删掉。
+# inference:
+#   url: "grpc://127.0.0.1:8001"
+#   timeout: 10

@@ -1,0 +1,14 @@
+{
+  "input": "input",
+  "output": "results",
+  "prompts": "prompts.txt",
+  "checkpoint": "weights/sam3.pt",
+  "recursive": true,
+  "confidence": 0.32,
+  "min_area_fraction": 0.0008,
+  "max_area_fraction": 0.88,
+  "min_visible_pixels": 80,
+  "min_visible_fraction": 0.00015,
+  "save_prompt_masks": true,
+  "save_prompt_overlays": true
+}

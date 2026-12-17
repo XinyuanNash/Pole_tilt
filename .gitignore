@@ -1,0 +1,47 @@
+# ── 运行产物 ───────────────────────────────────────────────────────────────
+work/
+*.npz
+*.zip
+result.json
+result_full.json
+tilt.json
+
+# ── 权重(7.8G,按 THIRD_PARTY.md 单独下载)──────────────────────────────
+src/vggt/vggt-omega/weight/
+src/sam3/facebook/sam3/sam3.pt
+src/sam3/facebook/sam3/model.safetensors
+weights/
+
+# ── 上游仓库(用 scripts/sync_from_sources.sh 同步)─────────────────────
+upstream/
+algorithm-sdk/
+
+# ── 平台内部 SDK(用 scripts/sync_sdk.sh 同步)─────────────────────────
+vendor/algorithm_sdk/
+
+# ── 本地调试数据 ───────────────────────────────────────────────────────
+src/data/
+data/**/seg/
+data/**/clean/
+data/**/predictions.npz
+
+# ── Python ──────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# ── 打包 / 归档 ────────────────────────────────────────────────────────
+*.tar
+*.tar.zst
+*.tgz
+build/
+dist/
+
+# ── 编辑器 / 系统 ──────────────────────────────────────────────────────
+.idea/
+.vscode/
+.DS_Store
+*.swp

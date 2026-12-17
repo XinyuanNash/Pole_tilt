@@ -1,0 +1,11 @@
+This package includes SAM3 model code and the sam3.pt checkpoint from the
+locally validated SAM3 working copy. The upstream project is:
+https://github.com/facebookresearch/sam3
+
+The bundled SAM3 code and weights are governed by vendor/SAM_LICENSE.
+Keep that license with any redistribution. This package is not an official
+Meta release. The folder runner, prompts, and launch files are integration
+utilities; their presence does not change the SAM Materials license.
+
+Python dependencies are installed separately, under their respective licenses.
+No input photographs or segmentation results are included in the release ZIP.

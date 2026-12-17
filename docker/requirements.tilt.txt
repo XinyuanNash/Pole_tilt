@@ -1,0 +1,22 @@
+# Tilt 容器额外需要的 Python 包
+#
+# 基础镜像(sam3:v1)已经自带:
+#   torch 2.9.1+cu128 / torchvision 0.24.1 / numpy 1.26.0 / opencv-python 4.11
+#   fastapi 0.123.5 / uvicorn 0.38.0 / python-multipart / requests / Pillow
+#   transformers 5.2.0 / timm 1.0.22 / einops / safetensors / scipy / scikit-learn
+#   hydra-core / omegaconf / iopath / ftfy / typing_extensions
+#
+# ---- numpy 必须锁在 1.x ----
+#   * VGGT-Ω 要求 numpy<2
+#   * SAM3 要求 numpy>=1.26,<2
+#   * 基础镜像里的 opencv 是用 numpy 1.x 编译的,numpy 升到 2.x 会让 `import cv2` 直接崩
+#     (numpy 2 的 ABI 变了,旧二进制报 "_ARRAY_API not found")
+#   * 实测:装 open3d 时 pip 会把 numpy 顶到 2.5.x,必须显式压回去
+numpy<2
+
+# gsclean 读 PLY 必需
+plyfile
+
+# 可选。装不上也不影响流水线:gsclean 会自动退回 scipy 版 DBSCAN
+# (src/gsclean/dbscan_fallback.py)。open3d 只影响"用 open3d 聚类"这一步的速度/精度。
+open3d==0.19.0

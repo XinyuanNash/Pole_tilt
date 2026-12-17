@@ -1,0 +1,6 @@
+# 自测脚本专用的依赖(不进交付镜像)
+#
+# fakeredis:纯 Python 的 Redis 服务端实现,带 TCP 模式 ——
+# 让 SDK 的 redis-py 客户端能走真 socket,不用在本机装 redis-server。
+# 只在 scripts/check_tilt_worker.py 的 T4 用到。
+fakeredis

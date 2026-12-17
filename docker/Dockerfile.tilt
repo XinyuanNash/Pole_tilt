@@ -1,0 +1,104 @@
+# =============================================================================
+# Tilt —— VGGT-Ω + SAM3 + 3DGS 杆塔倾斜(gsclean) 统一容器
+#
+# 基础镜像选型(见 README.md「环境基线」):
+#   sam3 镜像 = CUDA 12.8 runtime + Python 3.12.1 + torch 2.9.1+cu128
+#   * SAM3  : 原样可用(它本来就是这个镜像)
+#   * VGGT-Ω: 要求 torch>=2.6 / numpy<2 —— 2.9.1 与 numpy 1.26 都满足
+#   * gsclean: 纯 Python + numpy/opencv/torch/plyfile(+可选 open3d),无版本硬约束
+#   * 3dgs 原环境 torch 2.7.1+cu128 / py3.10 —— 与本镜像同为 cu128,代码不挑版本
+# =============================================================================
+# 基础镜像:带 SAM3 运行时依赖(CUDA 12.8 + Python 3.12.1 + torch 2.9.1+cu128)的镜像。
+# 原开发环境用的是内部镜像仓库,公开仓库里请换成你自己的等价镜像(见 THIRD_PARTY.md)。
+ARG BASE_IMAGE=your-registry/sam3-base:22.04
+FROM ${BASE_IMAGE}
+
+LABEL org.opencontainers.image.title="tilt-pipeline" \
+      org.opencontainers.image.description="VGGT-Omega + SAM3 + 3DGS gsclean (pole tilt) unified container" \
+      org.opencontainers.image.source="internal"
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    TILT_ROOT=/tilt \
+    TILT_SRC=/tilt/src \
+    PYTHONPATH=/tilt/src:/tilt/src/sam3:/tilt/src/vggt/vggt-omega:/tilt/src/sam3/sam3API \
+    SAM3_PKG_PATH=/tilt/src/sam3 \
+    SAM3_CHECKPOINT=/tilt/src/sam3/facebook/sam3/sam3.pt \
+    SAM3_BPE=/tilt/src/sam3/sam3/assets/bpe_simple_vocab_16e6.txt.gz \
+    VGGT_CHECKPOINT=/tilt/src/vggt/vggt-omega/weight/vggt_omega_1b_512.pt \
+    GSCLEAN_HOME=/tilt/src/gsclean
+
+# -----------------------------------------------------------------------------
+# 系统依赖:open3d / opencv-headless 需要的 GL / GLib / X11 运行库
+# -----------------------------------------------------------------------------
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libgl1 \
+        libglib2.0-0 \
+        libsm6 \
+        libxext6 \
+        libxrender1 \
+        libgomp1 \
+        libgfortran5 \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# -----------------------------------------------------------------------------
+# Python 依赖:
+#   plyfile —— gsclean 读 PLY 必需
+#   open3d  —— 可选,gsclean 的 DBSCAN 首选实现;装不上会自动退回 scipy 实现
+#              (见 src/gsclean/dbscan_fallback.py)
+# -----------------------------------------------------------------------------
+COPY vendor/ /tilt/vendor/
+COPY docker/requirements.tilt.txt /tmp/requirements.tilt.txt
+
+RUN set -eux; \
+    pip install --no-cache-dir -r /tmp/requirements.tilt.txt \
+      || { echo "[tilt] pip install 失败,退回 vendored plyfile"; \
+           cp /tilt/vendor/plyfile.py /usr/local/lib/python3.12/site-packages/plyfile.py; } ; \
+    pip install --no-cache-dir "numpy<2" || echo "[tilt] 警告:numpy 降级失败"; \
+    python -c "import numpy,sys; v=numpy.__version__; print('[tilt] numpy',v); sys.exit(0 if v.startswith('1.') else 1)" \
+      || { echo "[tilt] 致命:numpy 不是 1.x,open3d/cv2 会崩"; exit 1; }; \
+    python -c "import cv2; print('[tilt] cv2', cv2.__version__)"; \
+    python -c "import plyfile; print('[tilt] plyfile', plyfile.__file__)"; \
+    (python -c "import open3d; print('[tilt] open3d', open3d.__version__)" \
+       || echo "[tilt] open3d 不可用 —— gsclean 将使用 scipy DBSCAN 兜底")
+
+# -----------------------------------------------------------------------------
+# 代码和权重**不**打进镜像:
+#   三部分代码 + 权重(合计 8.4G)在宿主机 Tilt/src/ 下,运行时 bind mount 到 /tilt/src。
+#   好处:
+#     * 镜像从 28.2G 降到 ~20G
+#     * 重建不用再 COPY 8.4G —— 构建上下文只有几十 KB,几秒就完
+#     * 改代码立刻生效,不用重建镜像
+#   代价:
+#     * 镜像不再自包含,必须挂载 Tilt/src 才能用(见 docker/docker-compose.yml)
+#   脚本(scripts/)体积很小,仍然烤进镜像,方便单容器调试。
+# -----------------------------------------------------------------------------
+COPY scripts/ /tilt/scripts/
+COPY README.md /tilt/README.md
+COPY MANIFEST.md /tilt/MANIFEST.md
+
+RUN chmod +x /tilt/scripts/*.sh 2>/dev/null || true
+
+# -----------------------------------------------------------------------------
+# 兼容路径:
+#   sam3API 里有一批写死的绝对路径(/sam3_xy/sam3_xy/sam3/...),
+#   这里用软链接把它们指到统一目录,避免改动任何一行原始代码。
+#   (entrypoint 每次启动都会重建,宿主机挂载覆盖 /tilt/src 后依然有效)
+# -----------------------------------------------------------------------------
+RUN mkdir -p /sam3_xy/sam3_xy /tilt/work \
+    && ln -sfn /tilt/src/sam3 /sam3_xy/sam3_xy/sam3 \
+    && ln -sfn /tilt/src/vggt /vggt \
+    && ln -sfn /tilt/src/gsclean /gsclean
+
+COPY docker/entrypoint.sh /usr/local/bin/tilt-entrypoint.sh
+RUN chmod +x /usr/local/bin/tilt-entrypoint.sh
+
+WORKDIR /tilt
+
+EXPOSE 8001 8112 7860
+
+ENTRYPOINT ["/usr/local/bin/tilt-entrypoint.sh"]
+CMD ["shell"]

@@ -1,0 +1,30 @@
+MIT License
+
+Copyright (c) 2026 pole-tilt contributors
+
+本许可**只适用于本项目自有的文件**:
+`src/tilt_api/`、`scripts/`、`docker/`、`vendor/plyfile.py`、
+`src/wordlists/`、本文档与 [LICENSE](LICENSE) 本身。
+
+仓库里随附的第三方代码(`src/sam3/`、`src/vggt/`、`src/gsclean/`)
+**不适用**本许可,各自保留上游的许可证条款 —— 见 [THIRD_PARTY.md](THIRD_PARTY.md)。
+其中 `src/vggt/` 是 **FAIR Noncommercial Research License(非商用)**,
+因此本仓库(含随附的第三方代码)整体**仅可用于非商业/研究用途**。
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -1,0 +1,13 @@
+fastapi==0.104.1
+uvicorn==0.24.0.post1
+python-multipart==0.0.6
+opencv-python
+numpy
+tqdm
+plyfile
+open3d
+pillow
+# 使用CPU版本的PyTorch
+torch==2.0.0+cpu
+torchvision==0.15.1+cpu
+--extra-index-url https://download.pytorch.org/whl/cpu

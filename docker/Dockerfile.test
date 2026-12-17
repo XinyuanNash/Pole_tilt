@@ -1,0 +1,16 @@
+# =============================================================================
+# 自测镜像 = tilt:v1-sdk + fakeredis。
+#
+#   tilt:v1        纯环境镜像(没有 redis/pika 客户端)
+#   tilt:v1-sdk    + redis/pika + algorithm_sdk   ← worker 本机联调用
+#   tilt:v1-test   + fakeredis                    ← 跑 scripts/check_tilt_worker.py 用
+#
+# 构建:docker build -f docker/Dockerfile.test -t tilt:v1-test .
+# =============================================================================
+FROM tilt:v1-sdk
+
+COPY docker/requirements.test.txt /tmp/requirements.test.txt
+
+RUN set -eux; \
+    pip install --no-cache-dir -r /tmp/requirements.test.txt; \
+    python -c "import fakeredis; print('[tilt-test] fakeredis', fakeredis.__version__)"

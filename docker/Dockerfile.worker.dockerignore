@@ -1,0 +1,34 @@
+# =============================================================================
+# worker 镜像专用的构建上下文忽略规则。
+#
+# 这份文件会被 scripts/build_worker_image.sh 复制成**构建上下文根目录**的
+# .dockerignore(上下文目录 = ../.tilt-worker-ctx,里面是 Tilt/ 的硬链接镜像)。
+# 本机 docker 24.0.2 只有 legacy builder,只认上下文根目录的 .dockerignore ——
+# 所以才需要绕这一圈;仓库根目录的 .dockerignore 一个字都没动。
+#
+# 和根目录 .dockerignore 的区别:worker 镜像要把 src/ 烤进镜像,所以这里
+# **不能**排除 src/,但要排掉 src/data/(6.1G 历史测试产物,worker 用不到)。
+# =============================================================================
+
+# 运行产物、缓存
+work/
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+.git/
+*.tar.gz
+
+# 历史测试产物(6.1G):分割结果、点云中间件、回归用的图
+src/data/
+
+# gsclean/data 里是点云夹具(test/test2 模板),回归用,worker 跑不到
+src/gsclean/data/test/
+src/gsclean/data/test2/
+
+# SAM3 的示例视频/图片(12M),运行时不用
+src/sam3/examples/
+src/sam3/assets/images/
+
+# SAM3_2D_Tool 是另一个 Gradio 工具,worker 不用;而且它里面
+# weights/sam3.pt 是个指向宿主机绝对路径的软链接,打进镜像会变成断链。
+src/sam3/SAM3_2D_Tool/

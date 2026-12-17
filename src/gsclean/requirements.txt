@@ -1,0 +1,7 @@
+open3d
+numpy
+plyfile
+opencv-python
+tqdm
+torch
+Pillow

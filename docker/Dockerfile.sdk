@@ -1,0 +1,26 @@
+# =============================================================================
+# tilt:v1 + algorithm_sdk 运行时依赖 —— **本机联调**用的镜像。
+#
+#   tilt:v1      纯环境镜像(代码靠 bind mount),没有 Redis/RabbitMQ 客户端
+#   tilt:v1-sdk  = tilt:v1 + redis/pika + algorithm_sdk,给 worker 用
+#   hxy-tilt     交付给平台的**自包含**镜像(见 Dockerfile.worker)
+#
+# 为什么不把 redis/pika 直接装进 tilt:v1:
+#   tilt:v1 已经被 tilt / tilt-api 两个在跑的容器用着,改了就得重建它们。
+#   多一层小镜像成本几乎为零(redis+pika 是纯 wheel,几 MB)。
+#
+# 构建:docker build -f docker/Dockerfile.sdk -t tilt:v1-sdk .
+# =============================================================================
+FROM tilt:v1
+
+ARG PIP_INDEX_URL=https://mirrors.nju.edu.cn/pypi/web/simple
+
+RUN set -eux; \
+    pip install --no-cache-dir "redis>=5,<8" "pika>=1.3.2,<2"; \
+    python -c "import redis,pika; print('[tilt-sdk] redis', redis.__version__, '| pika', pika.__version__)"
+
+# algorithm_sdk 拷进镜像;compose 里也会挂 ../vendor/algorithm_sdk 覆盖它
+# (宿主机改了 SDK 立刻生效,不用重建镜像)。
+COPY vendor/algorithm_sdk /tilt/sdk/algorithm_sdk
+
+ENV PYTHONPATH=/tilt/src:/tilt/sdk:/tilt/src/sam3:/tilt/src/vggt/vggt-omega:/tilt/src/sam3/sam3API

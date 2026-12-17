@@ -1,0 +1,9 @@
+# One English concept per line. Lines starting with # are comments.
+tree
+road
+building
+utility pole
+electrical wire
+car
+truck
+grass

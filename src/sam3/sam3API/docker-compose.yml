@@ -1,0 +1,45 @@
+services:
+  # SAM3 API容器
+  sam3-api:
+    build:
+      context: .
+      dockerfile: Dockerfile.sam3
+    ports:
+      - "8000:8000"
+    volumes:
+      - /shared/data:/shared/data
+      - ./output:/home/yons/container2/output
+      - ./sam-3d-object:/home/yons/container2/sam-3d-object
+    environment:
+      - SAM3_MODEL_PATH=/path/to/sam3/model  # 根据实际情况调整
+    networks:
+      - sam3_network
+    depends_on:
+      - sam-3d-object
+    restart: unless-stopped
+
+  # SAM-3D-Object容器
+  sam-3d-object:
+    build:
+      context: ./sam-3d-object/sam-3d-objects
+      dockerfile: Dockerfile.sam3dobject
+    ports:
+      - "8001:8001"
+    volumes:
+      - /shared/data:/shared/data
+      - ./sam-3d-object/sam-3d-objects/batch_output:/home/yons/container2/sam-3d-object/sam-3d-objects/batch_output
+    environment:
+      - PYTHONPATH=/home/yons/container2/sam-3d-object/sam-3d-objects
+    networks:
+      - sam3_network
+    restart: unless-stopped
+
+# 移除了shared_data命名卷，改为使用本地目录挂载
+
+# 网络配置
+networks:
+  sam3_network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16

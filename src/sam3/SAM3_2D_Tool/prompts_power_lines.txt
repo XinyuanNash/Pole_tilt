@@ -1,0 +1,5 @@
+# For a power-line-only test, set config.json prompts to this file.
+power line
+power lines
+electrical wire
+overhead power cable

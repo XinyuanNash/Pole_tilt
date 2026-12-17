@@ -1,0 +1,961 @@
+============================================================
+Gaussian Model Cleaning Toolkit — User Guide
+============================================================
+
+This repository provides two cleaning pipelines. Pick one based on your input data:
+  1) Mask-based  single-object cleaning:        run_cleaning.py
+  2) YOLO-bbox-based multi-object segmentation: run_cleaning_bbox.py
+Both pipelines can optionally call cleanply.py (DBSCAN) as a second-pass denoiser.
+A post-step merge.py merges fragmented per-object PLYs whose 3D AABBs overlap.
+A post-step fit_line.py fits a straight line to the cleaned point cloud and
+reports the pole/tower tilt angle against the ground (see Part 5).
+A post-step fit_cable_3d.py + cable_clearance.py measures the shortest
+distance between a cable and a tree, in metres (see Part 6).
+
+------------------------------------------------------------
+0. Install dependencies
+------------------------------------------------------------
+pip install -r requirements.txt
+
+
+============================================================
+Part 1 — YOLO-bbox-based multi-object 3DGS segmentation
+        (recommended for multi-object scenes)
+============================================================
+Entry point: run_cleaning_bbox.py
+Pipeline:    clean_gs_bbox.py (bbox projection split) -> optional cleanply.py (DBSCAN)
+
+------------------------------------------------------------
+1.1 Data preparation
+------------------------------------------------------------
+You need:
+  - a 3DGS Gaussian PLY file
+  - a cameras.json file
+  - YOLO-format detection label .txt files
+
+YOLO label format (one line per detection, space-separated):
+    classid  x_center  y_center  width  height  id
+where the coordinates are normalized to the image dimensions (0..1)
+and `id` is the tracker id.
+Example: data/test2biandianzhan/labels/000108.txt
+
+------------------------------------------------------------
+1.2 Output directory layout
+------------------------------------------------------------
+Two subdirectories are created under --output_dir:
+    pass1/   First pass: bbox projection split (one object<id>.ply per object)
+    pass2/   Second pass: DBSCAN-denoised results (only when --clean_ply is set)
+
+------------------------------------------------------------
+1.3 Minimal example (bbox split only, no DBSCAN)
+------------------------------------------------------------
+python run_cleaning_bbox.py \
+    --ply       ./data/test2biandianzhan/point_cloud.ply \
+    --cameras   ./data/test2biandianzhan/cameras.json \
+    --bbox_dir  ./data/test2biandianzhan/labels \
+    --output_dir ./out
+
+Output:
+    ./out/pass1/object1.ply
+    ./out/pass1/object2.ply
+    ...
+
+------------------------------------------------------------
+1.4 Full example (bbox split + DBSCAN denoise)
+------------------------------------------------------------
+python run_cleaning_bbox.py \
+    --ply       ./data/test2biandianzhan/point_cloud.ply \
+    --cameras   ./data/test2biandianzhan/cameras.json \
+    --bbox_dir  ./data/test2biandianzhan/labels \
+    --output_dir ./out \
+    --clean_ply
+
+Output:
+    ./out/pass1/object1.ply
+    ./out/pass1/object2.ply
+    ...
+    ./out/pass2/object1.ply
+    ./out/pass2/object2.ply
+    ...
+
+------------------------------------------------------------
+1.5 Full parameter reference
+------------------------------------------------------------
+Required:
+    --ply           Path to the source 3DGS PLY file
+    --cameras       Path to cameras.json
+    --bbox_dir      YOLO txt label folder (mutually exclusive with --bbox_json)
+    --bbox_json     JSON-format detection file
+    --output_dir    Output directory (pass1/ and pass2/ are created inside)
+
+clean_gs_bbox options:
+    --min_id_views        Min number of frames an ID must appear in (default 1)
+    --z_near              Near-plane distance in meters (default 0.01)
+    --project_convention  {c2w,w2c}  cam['rotation'] interpretation (default c2w)
+    --cx_override         Principal point x override (defaults to w/2)
+    --cy_override         Principal point y override (defaults to h/2)
+    --debug_empties       Write empty PLYs for zero-point objects and print
+                          view_counts diagnostics
+    --class_ids           List of YOLO class ids (column 1 of label txt)
+                          Omit = all classes. Example: --class_ids 1 2
+    --bbox_mapping        Optional txt_file -> img_name explicit mapping file
+
+cleanply (DBSCAN second-pass) options — all default OFF; --clean_ply enables them:
+    --clean_ply           Flag: enable DBSCAN second-pass denoising (default off)
+    --eps                 DBSCAN radius (default 0.2; <=0 auto-estimates from data)
+    --min_points          Min cluster size for DBSCAN (default 20)
+    --top_k               Keep the K largest clusters (default 1; 0 = use --keep_ratio)
+    --keep_ratio          When top_k=0, keep clusters covering this fraction of points (default 0.9)
+
+
+============================================================
+Part 2 — Mask-based single-object cleaning (legacy pipeline)
+============================================================
+Entry point: run_cleaning.py
+Pipeline:    resize_data.py -> process_mask.py -> clean_gs.py -> cleanply.py
+
+------------------------------------------------------------
+2.1 Test command
+------------------------------------------------------------
+python run_cleaning.py \
+    --mask_input     ./data/test2biandianzhan/mask \
+    --colmap_images  ./data/test2biandianzhan/images \
+    --ply_file       ./data/test2biandianzhan/point_cloud.ply \
+    --cameras_json   ./data/test2biandianzhan/cameras.json \
+    --output_dir     mysam \
+    --threshold       1 \
+    --clean_gs_threshold 0.8 \
+    --eps             0.5 \
+    --top_k           1
+The thresholds above are empirical.
+
+------------------------------------------------------------
+2.2 Output
+------------------------------------------------------------
+    mysam/resized_masks/    Mask images resized to camera resolution
+    mysam/binary_masks/     Binarized mask images
+    mysam/first_cleaned.ply After the first pass (mask projection)
+    mysam/final_cleaned.ply After the second pass (DBSCAN denoise)
+
+------------------------------------------------------------
+2.3 Full parameter reference
+------------------------------------------------------------
+    --mask_input          Source mask folder (required)
+    --ply_file            Source 3DGS PLY file (required)
+    --cameras_json        cameras.json file (required)
+    --output_dir          Output directory (default ./output)
+    --threshold           Binarization threshold (default 127)
+    --invert              Invert mask colors (swap black/white)
+    --workers             Number of parallel workers (default 8)
+    --clean_gs_threshold  First-pass threshold (default 0.5)
+    --eps                 DBSCAN radius (default 0.2)
+    --min_points          DBSCAN min cluster size (default 20)
+    --top_k               Keep the K largest clusters (default 1)
+
+
+============================================================
+Part 3 — Merge fragmented object PLYs (merge.py)
+============================================================
+After run_cleaning_bbox.py, pass1/ and pass2/ may contain many "fragment"
+PLYs of the same physical object (tracker drops, occlusions, bbox jitter).
+merge.py groups them by 3D AABB Jaccard IoU and concatenates each group
+into a single PLY, preserving all 62 3DGS attributes.
+
+------------------------------------------------------------
+3.1 Usage
+------------------------------------------------------------
+python3 merge.py \
+    --input_dir   ./out/pass2/ \
+    --output_dir  ./out/merged/
+
+Output:
+    ./out/merged/merged_001_3_6.ply    # A group: {object3, object6} merged
+    ./out/merged/merged_002_18_225_352_418.ply
+    ./out/merged/object12.ply          # singletons: copied byte-for-byte
+
+------------------------------------------------------------
+3.2 Full parameter reference
+------------------------------------------------------------
+    --input_dir        Input folder of PLY files (required)
+    --output_dir       Output folder (required; must differ from --input_dir)
+    --iou_threshold    Jaccard IoU threshold above which two PLYs merge
+                       (default 0.5)
+    --no_copy_singles  Do not copy singleton (non-overlapping) PLYs into
+                       the output directory; only emit merged_*.ply
+    --log_level        DEBUG / INFO / WARNING / ERROR (default INFO)
+
+IoU formula: |A intersect B| / |A union B| (Jaccard).
+Transitive closure: if A and B merge, and B and C merge, all three are
+written as one PLY (Union-Find).
+
+
+============================================================
+Part 4 — 点云清洗(和 Part 2 的 mask 流水线同原理)
+============================================================
+入口:      run_cleaning_points.py
+流水线:    resize_data.py -> process_mask.py -> clean_points.py -> DBSCAN
+区别:      第 3 步吃的是**点云**(PLY / COLMAP points3D / XYZ),不是 3DGS 椭球 PLY
+
+------------------------------------------------------------
+4.1 数据准备
+------------------------------------------------------------
+需要:
+  - 点云文件(.ply / .xyz),或者一个 COLMAP sparse model 目录,或者一份 VGGT 的 predictions.npz
+  - cameras.json(用 --vggt_npz 时不用自己准备,程序会生成)
+  - mask 文件夹
+
+cameras.json 从哪来:
+  3DGS 流水线里是训练时生成的;点云场景可能还没训练,**直接把 --cameras_json 省略就行**,
+  程序会从 --colmap_model 自动推导(并写到 <output_dir>/cameras.json 方便复用)。
+  也可以单独生成:
+      python -c "import pointcloud_io as pio; pio.colmap_model_to_cameras_json('./sparse/0', './cameras.json')"
+  生成的 schema 和 camera_to_JSON 一致(rotation 是 **c2w** 旋转,position 是相机中心),
+  额外带真实主点 cx / cy(3DGS 那份是用 w/2, h/2 近似的)。
+
+  VGGT 转出来的 COLMAP 模型,转换器也能直接吐 cameras.json:
+      python tools/vggt_to_colmap.py ... --cameras-json <out>/cameras.json
+  (两种方式生成的 cameras.json 实测完全一致)
+
+  更省事:直接把 VGGT 的 npz 丢进来,点云和 cameras.json 都由程序生成(见 4.2)。
+
+------------------------------------------------------------
+4.2 用法
+------------------------------------------------------------
+# 点云 PLY
+python run_cleaning_points.py \
+    --mask_input    ./masks \
+    --points        ./cloud.ply \
+    --cameras_json  ./cameras.json \
+    --output_dir    ./out
+
+# COLMAP sparse model(会额外写一份清洗后的模型,sparse/0 里的 images 也会重编号,模型保持合法)
+python run_cleaning_points.py \
+    --mask_input    ./masks \
+    --colmap_model  ./sparse/0 \
+    --cameras_json  ./cameras.json \
+    --output_dir    ./out \
+    --output_model  ./sparse_clean
+
+# 直接吃 VGGT 的 predictions.npz(不走 COLMAP 中转)
+python run_cleaning_points.py \
+    --mask_input    ./masks \
+    --vggt_npz      ./predictions.npz \
+    --images_dir    ./images \
+    --output_dir    ./out
+
+npz 模式说明:
+  - 清洗只需要「点云 + 相机」两样东西,COLMAP 模型只是 cameras.json 的一个来源,
+    它的 track / 三角化结果从来不参与打分,所以中间那步可以完全省掉。
+  - npz 里没有文件名,原图分辨率也要另外给:
+      --images_dir 原图目录(取文件名 + 原图尺寸,文件数必须和 npz 帧数一致)
+      --orig_width / --orig_height 手动指定原图尺寸(两个一起给)
+    拿不到原图尺寸就退回 npz 的预处理分辨率(如 592x448),内参保持原样。
+  - 采样在 VGGT 网格上进行:--npz_stride 是网格上的步长(1=每个像素都取),
+    --npz_conf_thresh 是 depth_conf 阈值(下限 1.0;取 3.0 只会剩不到 5% 的像素)。
+    默认逐帧全采、**不做体素融合**,同一表面会有多帧的重复点;
+    想合并就传 --npz_voxel_size <边长>(每个体素保留置信度最高的观测)。
+  - 程序会做一次重投影自检:把每帧自己的点投回该帧,和原像素坐标比对,
+    误差应该是 0.000x px;误差大说明内参/位姿和复现出来的 VGGT 预处理几何对不上,
+    会直接报错退出。
+
+------------------------------------------------------------
+4.3 输出目录
+------------------------------------------------------------
+    out/resized_masks/    mask 调整到相机分辨率
+    out/binary_masks/     mask 二值化
+    out/first_cleaned.ply 投影过滤后的点云
+    out/final_cleaned.ply DBSCAN 去噪后的点云
+    (npz 模式额外产出)
+    out/cameras.json      由 npz 生成的相机
+    out/vggt_points.ply   由 npz 生成的点云
+
+------------------------------------------------------------
+4.4 参数
+------------------------------------------------------------
+    --mask_input             原始 mask 文件夹(必填)
+    --points / --colmap_model / --vggt_npz 点云输入(三选一,必填)
+    --cameras_json           cameras.json(可选;不给就从 --colmap_model 推导;
+                             npz 模式下由 npz 生成,给了会被忽略并提示)
+    --dump_cameras_json      把实际用的 cameras 存到这个路径
+    --output_dir             输出目录
+    --threshold              mask 二值化阈值(默认 127)
+    --invert                 反转 mask 黑白
+    --workers                并行进程数(默认 8)
+    --clean_points_threshold 投影过滤阈值 in_mask/visible(默认 0.5)
+    --project_convention     c2w(默认,与 clean_gs.py 一致)| w2c
+    --cx_override/--cy_override 主点覆盖(默认用相机里的 cx/cy,没有则 w/2,h/2)
+    --z_near                 近平面距离(默认 0.1)
+    --min_visible            点至少被多少个相机看到
+    --drop_invisible         删掉一次都没被看到的点
+    --require_all_views      严格版:凡是看得到它的相机都必须把它框在 mask 里
+    --eps                    DBSCAN 半径(<=0 自动估计)
+    --min_points             DBSCAN 最小簇大小(默认 20)
+    --top_k                  保留最大的 K 个簇(默认 0 = 按 keep_ratio)
+    --keep_ratio             top_k=0 时累计保留的比例(默认 0.9)
+    --output_model           清洗后的 COLMAP 模型输出目录(npz 模式不支持)
+    --skip_dbscan            跳过第 4 步
+
+    --- npz 模式专用 ---
+    --images_dir             原图目录:取每帧文件名和原图尺寸
+    --orig_width/--orig_height 手动指定原图尺寸
+    --npz_conf_thresh        置信度阈值(默认 2.0)
+    --npz_stride             VGGT 网格上的采样步长(默认 2)
+    --npz_voxel_size         体素融合边长(默认 0 = 不融合)
+    --npz_image_resolution   复现 VGGT 预处理几何用(默认 512,要和跑 VGGT 时一致)
+    --npz_patch_size         同上(默认 16)
+
+------------------------------------------------------------
+4.5 注意
+------------------------------------------------------------
+1) 点云流水线的 --top_k 默认是 **0**(按 keep_ratio 累计保留),不是 1。
+   点云场景一般有多个不相连的结构(地面/墙面/植被),top_k=1 会把大半场景删掉。
+   确实只要单一连通块时,显式传 --top_k 1。
+2) 点云和 cameras.json 必须在同一个世界坐标系。COLMAP 模型天然一致;
+   前馈重建(如 VGGT)可以用同一个重建导出的 COLMAP 模型,也可以直接用 --vggt_npz。
+3) 投影与尺度无关,但 DBSCAN 的 eps 是点云自身单位,建议 --eps <= 0 让它自动估计。
+4) DBSCAN 优先走 cleanply.py(open3d);没装 open3d 时自动退回 dbscan_fallback.py(scipy)。
+5) 投影计算有 torch 就走 GPU(和 clean_gs.py 一样),强制走 CPU 用:
+       POINTS_CLEAN_BACKEND=numpy python clean_points.py ...
+6) --require_all_views 在多视角场景下很激进:只要有一帧把点挡住就判失败。
+   除非确实需要严格语义,否则用比值规则(--threshold)。
+7) VGGT 的输出是**归一化尺度**(整个场景约 1 个单位),不是米。投影不受影响,
+   但 DBSCAN 的 eps 按这个尺度走;要出米的量纲(比如 bbox_3d_xyxy.py)得先乘全局尺度因子。
+8) npz 模式默认 --npz_stride 2 --npz_conf_thresh 2.0,7 帧 592x448 的 npz 大约 32 万点。
+   scipy 兜底的 DBSCAN 是纯 Python 实现,超过 50 万点会明显变慢 ——
+   调大 --npz_stride,或者加 --skip_dbscan。
+
+
+============================================================
+Part 5 — 杆塔直线拟合(fit_line.py)
+============================================================
+入口:      fit_line.py
+输入:      final_cleaned.ply(Part 4 的产物,含杆塔 + 周围环境)
+产出:      直线方程 + 与地面的倾斜角 + 沿杆分段 + 逐层中心点明细
+          + 整体圆柱/锥台联合拟合(轴线 / 底部半径 / 锥度 / 截面诊断 / 多视角校验)
+
+专题文档:  杆塔倾斜角与轴心偏移算法.md
+          (倾斜角与轴心偏移的算法口径、完整 CLI、实测数字总表)
+
+用途:
+  Part 4 的 mask 是杆塔的 mask,但投影过滤只要求「点落在某帧的 mask 里」,
+  所以贴着杆塔的背景面也会被留下。fit_line.py 先用 RANSAC 把杆身找出来
+  (剩下的背景点作为离群点被丢掉),再**沿高度分层、每层取中位中心**,
+  用这些中心点拟合出杆的中心轴;
+  然后第二阶段把整根杆塔当成一个圆柱/锥台做**整体联合拟合**,
+  并报出「中心和半径到底能不能分开定下来」的实测结论。
+
+------------------------------------------------------------
+5.1 用法
+------------------------------------------------------------
+# 最小用法:cameras.json 提供上方向(默认用第 1 帧相机的 up)
+python fit_line.py \
+    --ply         ./out/final_cleaned.ply \
+    --cameras_json ./out/cameras.json
+
+# 严格做法:单独给一份地面点云,先拟合地平面,用法向量当真值
+python fit_line.py \
+    --ply      ./out/final_cleaned.ply \
+    --ground_ply ./ground.ply
+
+# 输出 JSON
+python fit_line.py \
+    --ply         ./out/final_cleaned.ply \
+    --cameras_json ./out/cameras.json \
+    --json_out    ./out/line.json
+
+# 只留分层直线,关掉第二阶段的整体圆柱拟合
+python fit_line.py \
+    --ply         ./out/final_cleaned.ply \
+    --cameras_json ./out/cameras.json \
+    --cylinder off
+
+------------------------------------------------------------
+5.2 方法
+------------------------------------------------------------
+默认走「分层中心轴」拟合(--method layered),就是实验室里实际用的方法:
+
+1) RANSAC(2 点最小集)—— 先把杆身的主方向找出来,背景点被当成离群点
+2) TLS / PCA 精修(全最小二乘)+ 迭代重选内点
+3) 沿直线方向对内点做一维聚类 —— 分段(杆塔断成两截会显示成两段 + 空隙);
+   选**点数最多的主体段**,并在主体段上重新拟合轴向 —— 这样两个不相连的
+   结构不会被一根方向串起来
+4) 把主体段沿轴向切成若干层(--layer_count,默认 8):
+   --layer_mode height(默认)按高度范围等分箱(原始方法);
+   --layer_mode count 按点数等分(每层点数一样多)
+5) 每层取一个中心点:该层所有点的 **X、Y、Z 坐标中位数**
+   (np.median(pts, axis=0))。用中位数不用均值,是为了让少量错点不影响中心。
+6) 对这些层中心点做空间直线拟合(TLS)
+7) 倾斜角 —— 拟合方向与显式给定的「上方向」之间的夹角
+
+原来的「对所有内点直接 RANSAC+TLS 拟合」保留为**对照**(--method direct),
+也是自动回退的目标:分层拟合失败,或者它和直接拟合差超过
+--layer_max_angle_deg(默认 10°),就回退到直接拟合并打醒目警告。
+
+可选 --cluster:拟合前先跑一遍 DBSCAN,把孤立的背景点剔掉。
+
+【为什么用中位数,为什么必须是逐坐标中位】
+  层中心是「近似」的截面中心。如果点云只恢复到杆身一侧表面,
+  中位中心会偏离真正的圆柱轴心(偏移 ≈ 半个可见弧的弦高)。
+  实测:把「逐坐标中位」换成「截面 2D 取中位 + 单独再算一个 t」,
+  误差会翻倍(0.33° → 0.67°),所以代码里就是 np.median(pts, axis=0)。
+
+【圆拟合什么时候不可信】
+  --layer_center circle 会在每一层的截面里拟合一个圆、用圆心当层中心。
+  这是物理上正确的做法,但**只看到部分圆周时圆心外推是病态的**。
+  实测本机 data/test2 的杆塔:每层只看到 **58%~89%** 的圆周,
+  自由半径的圆拟合比中位中心**差 10 倍**(3.83° vs 0.33°)。
+  所以脚本会:
+    - 逐层报出弧覆盖度、半径、圆心标准差;
+    - 套用退化门限(点数 ≥6、覆盖度 ≥--layer_circle_min_coverage、
+      圆心标准差 ≤--layer_circle_max_se_ratio×半径、半径在合理区间、
+      圆心离中位中心不超过内点阈值、截面不退化);
+    - 任何一条门限不过,该层就**自动退回中位中心**,层表「状态」列写明原因。
+  --layer_circle_radius global 把半径固定成整杆的截面半径(而不是逐层自由拟合),
+  条件数好得多;在本测试数据上它反而是最接近直接拟合的(0.27°)。
+
+【第二阶段:整体圆柱/锥台联合拟合(默认开着,--cylinder on)】
+  第一阶段给的是「中心线」,不是「圆柱的轴」:每层中心是该层点的中位数,
+  只看到杆身一侧时,中位数落在可见弧的弦上,不在轴上。
+
+  第二阶段不再逐层估圆心,而是把整根杆塔当成一个圆柱/锥台,一次解 6 个参数:
+    d(α,β) = normalize(d0 + α·e1 + β·e2)  e1,e2 = 阶段一轴线的截面基底(固定标架)
+    w      = a·e1 + b·e2                    轴心在截面平面内的偏移
+    r0     = 锚点高度处的半径
+    k      = 半径沿轴向的变化率(锥度)
+  锚点 q 固定在质心,消掉规范退化 (c,r0,k) → (c+λd, r0−kλ, k)。
+  每个表面点的残差 = 它到轴线的径向距离 ρ 减去该高度处的模型半径:
+    ρ = ‖(P−q−w) − t·d‖,  t = (P−q−w)·d
+    残差 = ρ − (r0 + k·t)
+  ρ 上加 Huber 损失(f_scale = 0.3×r0),混进来的背景点拖不动半径。
+
+  跑两档,都报出来:
+    上报档 —— 加半径先验(σ = 0.5×r0,先验值取各层实测半径的中位)
+    诊断档 —— 完全自由,不加任何先验
+  两档的差距,就是数据实际约束能力的诚实度量。
+
+【中心与半径是耦合的 —— 这是实测,不是假设】
+  把半径钉在 ±10% 各重拟合一次(其余参数全自由),看轴心挪多远:
+    测试场景 A:半径每变 1%,轴心跟着挪 1.07% 的半径  → 强耦合
+    测试场景 B:半径每变 1%,轴心跟着挪 2.03% 的半径  → 强耦合
+  也就是说:**半径错 1%,轴心就跟着错约 1%(半径的 1%)** ——
+  中心和半径在这份数据上是分不开的。
+  对应的自由档(无先验)数字:
+    A:轴心偏移 0.00083(半径的 39%),轴线摆动 1.84°,r0 = 0.002111 ± 0.000086
+    B:轴心偏移 0.00016(半径的 6%),轴线摆动 4.03°,r0 = 0.002843 ± 0.000093
+
+  **半径先验能约束半径、顺带约束轴线,但钉不住中心**:加上半径先验后,上报档的
+  轴心仍然偏 0.00048(半径的 28%)、轴线仍然摆 0.93°。真正钉住中心的是**轴先验**:
+  --cyl_axis_prior_sigma 5 时轴心偏移降到 0.0000006(0% 半径,打印精度内就是 0)、
+  摆动降到 0.59°。
+
+  【为什么不用「中心↔半径相关系数」】
+    相关系数是在局部截面基底上算的,而 cross_section_basis 在 d → −d 时给出
+    e1 → −e1、e2 → e2。同一个拟合,只因为 --up 的符号约定不同,
+    相关系数就能从 +0.62 变成 −0.15 —— 这个数没有意义,所以不输出。
+    剖面法比的是**世界系向量**,和基底、轴向符号都无关:
+    两种符号约定下都报 1.07。
+
+【截面形状和多视角覆盖】
+  - 截面形状:同时拟合圆和椭圆。场景 A 椭圆 RMS 0.000740 vs 圆 0.000760,
+    但长短轴比 1.189(各向异性 ~9%,旋转 80.9°)—— 截面不是圆,「半径」只是量级。
+    场景 B 更差(长短轴比 1.395,~20%)。
+    截面上的点几乎共线时(σ2/σ1 = 0.066,15921 点那朵云),代码会直说:
+    这根本不是一根杆的表面截面。
+  - 多视角:报相机的方位角跨度、最大间隙(盲区)、相机到轴线距离/半径(视差强度)、
+    以及每个点被几个相机看到。
+    场景 A:跨度 191.8°,盲区 168.2°,距离/半径 15~120(中位 61)→ 差
+    场景 B:跨度 210.6°,盲区 149.4°,距离/半径 5~89(中位 52)→ 一般
+    视差比就是耦合强的几何原因:相机离轴线 15~120 倍半径,一侧的弧靠视差分不开。
+
+【锥度基本不可测】
+  k 换套先验就在 0.0010~0.0139 之间跳,所以一律带标准差上报,
+  |k|/se < 2 一律判为「圆柱」。两个测试场景都判成圆柱。
+
+------------------------------------------------------------
+5.3 上方向(up)怎么选 —— 最关键的一点
+------------------------------------------------------------
+**VGGT 的世界坐标系不是重力对齐的**(世界系锚在第 1 帧相机上,
+extrinsic[0] ≈ 单位阵),所以世界 Z 轴和「上」没有任何关系。
+倾斜角只有在明确指定了「上」之后才有意义:
+
+    --up camera0     有 --cameras_json 时的默认:第 1 帧相机的上轴
+                                (-R_c2w[:,1])
+    --up cameras     所有相机上轴的平均 —— 相机位姿差异大时不可靠
+    --up x|y|z       世界坐标轴(只有在坐标系本身对齐时才用)
+    --up vx,vy,vz    手工指定向量
+    (不给 --cameras_json 时默认用世界 Z 轴)
+
+脚本总会把 cameras_mean 的值和所选的值并排打出来,方便看差多少。
+测试场景上同一个杆:用 camera0 是**离竖直 11.4°**,用 cameras_mean 是 **33.2°** ——
+差值来自相机位姿变化,不是杆在倾斜。
+
+严格的做法是 --ground_ply:另外准备一份地面点云,RANSAC 拟合地平面,
+用地平面法向量当「上」,这样报出来的角度才是真正的对地倾角。
+
+【但要知道它的代价:上方向差 δ°,倾斜角最坏也差 δ°(1:1,实测 2000 个方向取最坏值)】
+  地面法向误差 δ   A(真实倾斜 12.048°)   B(真实倾斜 5.408°)
+      1°              +1.000° (8%)          +1.000° (18%)
+      3°              +3.000° (25%)         +3.000° (55%)
+      6°              +6.000° (50%)         +6.000° (111%)
+  → 杆越接近竖直,倾斜角本身越小,上方向的相对误差越致命。
+    B 那根杆只倾斜 5.4°,地面起伏带来 3~6° 的法向误差就足以把它读成 8.4°~11.4°。
+
+【所以:世界系竖直轴已知时,--up 0,1,0 反而比 --ground_ply 更准】
+  前者的误差来自「你给错轴」(可以检查),后者的误差来自「地面不平」(不可控)。
+  --ground_ply 只在「完全不知道哪个轴竖直」时才值得用。
+
+【--ground_ply 一定要显式给 --ground_inlier_dist 0.01~0.03】
+  默认阈值 = 3× 中位最近邻距离 = 3.5~4.6 mm(实测 A/B/BIG 三个数据集)。
+  地面有 10 mm 起伏时,默认阈值只吃到 72.9% 的点,法向误差被抬到 6.205°;
+  给到 0.01~0.03 后内点率 ~100%,误差降到 3.577°(减半,但消不掉)。
+  拟合算法本身很准:纯噪声 σ=1mm 时法向误差只有 0.002°,误差几乎全来自地面起伏。
+
+【两个会让整轮跑崩的坑(没做优雅降级,直接抛异常带 traceback 终止)】
+  · --ground_ply 指向不存在的文件 → FileNotFoundError
+  · --ground_ply 的点云退化(共线等)→ ValueError: RANSAC 没能拟合出平面
+  · 别把杆塔点云自己当 --ground_ply 喂进去:拟合出的是杆的侧面
+    (实测内点 290/311,夹角 88.63°,毫无意义)
+
+------------------------------------------------------------
+5.4 参数
+------------------------------------------------------------
+    --ply                 待拟合的点云(.ply / .xyz)(必填)
+    --cameras_json        cameras.json,用于取上方向和做交叉对照
+    --ground_ply          地面点云,用来拟合地平面
+    --ground_inlier_dist  平面内点阈值(默认 3× 地面点云的中位最近邻距离)
+                          真实地面建议显式给 0.01~0.03,见 5.3
+    --up                  camera0 | cameras | x | y | z | vx,vy,vz
+    --inlier_dist         直线内点阈值(默认 3× 点云的中位最近邻距离)
+    --gap                 沿直线的分段断点距离(默认 5× 中位最近邻距离)
+    --ransac_iters        RANSAC 迭代次数(默认 2000)
+    --seed                随机种子(默认 0)
+    --cluster              拟合前先做 DBSCAN
+    --cluster_eps          DBSCAN 半径(默认 -1 自动)
+    --cluster_min_points   DBSCAN 最小簇大小(默认 5)
+    --json_out             结果写成 JSON
+
+    ---- 分层中心轴拟合(--method layered,默认)----
+    --method                layered | direct           (默认 layered)
+    --layer_count           层数                     (默认 8)
+    --layer_mode            height | count           (默认 height = 等高分箱)
+    --layer_axis            axis | up               (默认 axis = 垂直于杆轴切片;
+                                                      up = 沿上方向切,水平切片)
+    --layer_center          median | circle         (默认 median = 坐标中位)
+    --layer_min_points      每层最少点数             (默认 5)
+    --layer_sparse          drop | merge            (默认 drop = 稀疏层丢弃;
+                                                      merge = 并入相邻层)
+    --layer_seg             count | long             (默认 count = 取点数最多的段)
+    --layer_circle_radius   auto | global            (默认 auto = 逐层自由半径;
+                                                      global = 固定为整杆截面半径)
+    --layer_circle_min_coverage  圆拟合最小弧覆盖度   (默认 0.5)
+    --layer_circle_max_se_ratio  圆心标准差/半径 上限 (默认 0.5)
+    --layer_loo_max_deg     留一法方向变化超过该值就剔除该层(默认 0 = 只报不剔)
+    --layer_max_angle_deg   分层直线与直接拟合差超过该值就回退(默认 10)
+    --layer_bootstrap       自助重采样次数,给方向不确定度(默认 0 = 不跑)
+    --dump_layers           把层中心点写成 PLY
+
+    ---- 整体圆柱/锥台联合拟合(第二阶段,默认开)----
+    --cylinder                on | off            (默认 on = 跑;只是不替换上报直线)
+    --cyl_radius_prior        auto | none        (默认 auto = 各层实测半径的中位)
+    --cyl_radius_prior_sigma  半径先验 σ(单位:半径的倍数) (默认 0.5)
+    --cyl_axis_prior_sigma    轴先验 σ(单位:半径的倍数)  (默认 0 = 不加;
+                                                   真正钉住中心的是轴先验)
+    --cyl_loss                huber | soft_l1 | linear (默认 huber)
+    --cyl_f_scale_frac        f_scale = 该系数 × r0 (默认 0.3)
+    --cyl_mv_check            on | off           (默认 on;没给 --cameras_json 就跳过)
+
+------------------------------------------------------------
+5.5 输出解读
+------------------------------------------------------------
+    --- 直接拟合(RANSAC + TLS 精修,作为对照) ---
+    内点: 163 / 311 (52.4%)
+    内点残差: RMS 0.002017  最大 0.003451
+    内点散布(标准差): 沿直线 0.01535  横向 0.00166 / 0.00115
+    线状度 s1/s2 = 9.27
+    内点阈值 ×0.5 / ×1 / ×2 时,直线方向最大差 2.00°
+    --- 分层中位中心拟合(逐层取中位 → 层中心 → 再拟合直线) ---
+    分层方式: 等高(height)   层数: 8   层中心算法: 坐标中位(median)
+    切片轴: 杆轴方向(主体段重新拟合) d = (+0.017110, -0.980405, -0.196250)
+    主体段: 第 1 段(163 点,切片坐标 t ∈ [-0.0316, +0.0183](切片原点 = 主体段质心)
+      层   点数   t 区间(切片坐标)       中心 X       中心 Y       中心 Z      残差
+        1     18   [-0.0316,-0.0254]   -0.08441  +0.24347  +0.10989   0.000383
+        2     13   [-0.0248,-0.0195]   -0.08371  +0.23742  +0.10904   0.000445
+        3     12   [-0.0189,-0.0130]   -0.08334  +0.23240  +0.10775   0.000533
+        -      3   [-0.0120,-0.0072]   ← 点数 3 < 阈值,已丢弃
+        4     16   [-0.0060,-0.0005]   -0.08353  +0.21901  +0.10436   0.000373
+        5     19   [-0.0001,+0.0058]   -0.08398  +0.21256  +0.10230   0.001127
+        6     40   [+0.0059,+0.0121]   -0.08407  +0.20710  +0.10234   0.000651
+        7     42   [+0.0123,+0.0183]   -0.08267  +0.20015  +0.10146   0.000977
+      参与拟合: 7 层(丢弃 1 层)
+      层中心直线: P0 = (-0.083673, +0.221729, +0.105305)
+                  d  = (+0.016189, -0.977973, -0.208104)
+      与直接拟合(RANSAC+TLS)的夹角: 0.70°
+      与主体段自身 TLS 的夹角: 0.70°  (同口径对照)
+      层中心到该直线的残差: RMS 0.000699  最大 0.001127
+      留一法: 去掉任意一层后方向变化 0.04° ~ 1.28°
+      → 采用分层直线作为结果
+    --- 整体圆柱/锥台联合拟合(轴线 + 底部半径 + 锥度) ---
+      点集: 主体段 163 点   鲁棒损失: huber(f_scale = 0.000521)
+      上报档(半径先验 σ=0.5r,先验 r=0.00174)
+        轴线 d = (+0.006319, -0.980675, -0.195540)   相对阶段一轴线摆动 0.93°
+        轴心偏移: 0.00048 (28% 半径)
+        底部半径 r0 = 0.001737 ± 0.000001(后验标准差)
+          半径不确定度由**先验**主导(先验 σ = 0.000868);数据单独能定到
+          ± 0.000086(见下方诊断档,那一档没有先验)
+        锥度     k  = -0.0042 ± 0.0060   → |k|/se = 0.7 < 2,判为「圆柱」(锥度不显著)
+        径向残差: RMS 0.000767  p95 0.001461  最大 0.001750
+      诊断档(完全自由,无任何先验):
+        半径↔轴心耦合(剖面法):半径每变 1%,轴心跟着挪 1.07% 半径  → 强耦合
+        轴线最多摆动 1.84°   中心偏移可达 0.00083 (39% 半径)
+        r0 = 0.002111 ± 0.000086   k = -0.0139 ± 0.0062
+      截面形状诊断:
+        圆 RMS 0.000760   椭圆 RMS 0.000740   长短轴比 1.189(旋转 80.9°)
+        → 截面不是圆(长短轴差 ~9%),「圆柱」模型有形状误差,半径只能当量级看
+      多视角校验:
+        相机方位角跨度 191.8°(最大间隙 168.2°,盲区中心方位角 +59.8°)
+        相机到轴线距离 / 半径 = 15 ~ 120(中位 61),视差弱
+        可见视角数: 0 帧 0 点 / 1 帧 0 点 / 2 帧 0 点 / ≥3 帧 163 点(中位 5)
+        → 轴心可辨识性: 差(相机方位角只覆盖 191.8°;存在 168.2° 的观测盲区;视距/半径比中位 61,视差约束弱)
+      [!] 径向残差 RMS 是半径的 44%,这个点集不像一根均匀的杆(多半混进了环境点),半径不可当真值
+      [!] 轴心可辨识性差(方位覆盖/视差不足),轴心位置只能当参考
+      [!] 半径↔轴心强耦合(半径每变 1%,轴心跟着挪 1.07% 半径):轴心位置基本由半径假设决定,不给半径先验就定不下来
+    --- 沿直线分段(一维聚类) ---
+      段 1: t ∈ [-0.0255, +0.0243]    161 点  长 0.0498  与主方向夹角 0.40°
+    --- 倾斜角 ---
+      与竖直方向夹角: 12.08°   (0° = 完全竖直)
+      与地平面夹角  : 77.92°   (90° = 完全竖直)
+      (直接拟合对照: 与竖直 11.39°,与地平面 78.61%,与分层直线差 0.70°)
+    --- 直线方程 ---
+      (来源: 分层中心)
+      P(t) = P0 + t · d
+        P0 = (-0.083673, +0.221729, +0.105305)
+        d  = (+0.016189, -0.977973, -0.208104)   (单位向量)
+      隐式形式(两个过直线的平面):
+        -0.999863x -0.016551y +0.000000z = +0.079992
+        -0.003444x +0.208075y -0.978107z = -0.056575
+
+  分层块怎么读:
+    - **层表**是物理图像:每个高度切片一个中心点,以及它到拟合直线的残差。
+      残差忽大忽小 = 某层被污染;残差随高度单调变大 = 杆是弯的。
+    - **参与拟合: N 层(丢弃 M 层)** —— 因点数不足(--layer_min_points)被丢掉的层。
+      等高分箱遇到稀疏的杆顶,很容易出现只有 3 个点的层。
+    - **与直接拟合的夹角** —— 中心轴离「点集主轴」多远。干净的杆上应该 <1°;
+      很大就说明点云里混进了别的东西(墙面、另一座塔)。
+    - **留一法** —— 去掉任意一层后方向的变化,即每层的影响力。
+      某一层能动好几度,说明它是坏层(--layer_loo_max_deg 可以自动剔掉)。
+    - **自助法**(配合 --layer_bootstrap N)—— 层内重采样给出的方向不确定度。
+
+  「内点阈值 ×0.5 / ×1 / ×2 时,直线方向最大差」这一行最有用:
+  它把内点阈值缩放 0.5 倍和 2 倍各重新拟合一次,报告方向的最大变化。
+  几度以内说明方向是几何本身的性质;几十度说明结果靠阈值撑着,得人工定阈值。
+
+  线状度 s1/s2 越大越像一根线(接近 1 就是面/球)。
+
+  圆柱块怎么读:
+    - **上报档 / 诊断档** —— 上报档带半径先验,诊断档完全自由。
+      对着看 r0(这里 0.001737 vs 0.002111,差 22%)和轴心偏移(28%R vs 39%R):
+      这个差距就是半径先验糊过去的那部分不确定度。
+    - **半径↔轴心耦合(剖面法)** —— 最关键的一行。「半径每变 1%,轴心跟着挪
+      1.07% 半径」= 中心和半径是缠在一起的,数据分不开它们。
+    - **锥度 k 与 |k|/se** —— 锥度带标准差上报,|k|/se < 2 就判「圆柱」。
+      这份数据上锥度不可测,所以 r0 只当一个半径看,不是一条半径轮廓。
+    - **截面形状诊断** —— 截面同时拟圆和椭圆。长短轴比离 1 越远,
+      「半径」就越只是个量级。
+    - **多视角校验** —— 观测者能不能把中心和半径分开:方位覆盖、盲区、
+      距离/半径比(视差强度)、每个点被几个相机看到。
+      判「差」就说明轴心位置只是参考值,不是测量值。
+
+  JSON 在原有键的基础上多了:line_source(layered/direct)、line(上报的直线)、
+  direct_line、angle_direct_vs_layered_deg,以及 layered{...}(逐层明细、
+  层中心直线、留一法、自助法、主体段等),
+  还有顶层新增的 cylinder{...}(第二阶段的整体圆柱/锥台拟合)。
+
+  cylinder 块的字段:
+    model            "cylinder" 或 "frustum"(|k|/se ≥ 2 才算锥台)
+    loss, f_scale    用的鲁棒损失和它的尺度(0.3×r0)
+    warnings[]       中文提示,只要有会让数字失效的情况就会写在这里
+    axis.p0/direction                拟合出来的轴线
+    axis.angle_to_stage1_deg         相对阶段一轴线的摆动
+    axis.offset / offset_ratio        轴心相对锚点的偏移,以及占半径的比例
+    radius.r0 / r0_se                底部半径和它的后验标准差
+    radius.prior                     实际用的半径先验(mode/value/sigma)
+    radius.per_layer_measured[]      先验来源:各层实测半径
+    radius.pca_cross_section_radius  全局 PCA 截面半径(先验的兜底)
+    taper.k / k_se / significance / verdict   锥度、标准差、|k|/se、判定
+    residual.rms / p95 / max / n     径向残差
+    coupling.center_shift_vs_radius  剖面法测的耦合:delta_r0_rel /
+                                     center_shift / shift_ratio / verdict
+    coupling.free_*                  自由档(无先验)的轴摆、偏移、r0、k、RMS
+    coupling.axis_prior_offset       加了轴先验时的轴心偏移(没加就没这个键)
+    cross_section                    圆/椭圆 RMS、长短轴比、旋转角、
+                                     section_likeness(σ2/σ1,看截面像不像圆环)、
+                                     anisotropy_pct
+    multiview                        方位角跨度、最大间隙(盲区)、盲区中心、
+                                     dist_over_radius 及其中位、可见视角数直方图、
+                                     identifiable(良/一般/差)、reason
+
+  单位是点云自身的单位 —— VGGT 输出是**归一化尺度**,不是米(见 4.5 节注意 7)。
+
+
+============================================================
+Part 6 — 导线与树的最短净空距离(fit_cable_3d.py + cable_clearance.py)
+============================================================
+目的:算出**电缆**到**树**的最短距离(米),线穿进树冠就报 0。
+      在 data/cabletest 上实测:最小净空 = 0 m(有两根线直接穿过树冠)。
+
+------------------------------------------------------------
+6.1 为什么要分两边取数据
+------------------------------------------------------------
+  树   → 点云(clean_points 出来的)+ 树掩码     树重建得好、分割得干净
+  导线 → **掩码 + 相机位姿**,不用点云             导线根本没被重建出来
+
+  cabletest 实测:在电缆掩码的像素上,重建表面比导线**深 3.4~17.9 m**,
+  落在 ±0.1 m 内的点占比 **0%** —— 那里填的是导线**背后**的树冠。
+  ⇒ 导线的点云是空的,这是物理事实,不是参数没调好。
+  ⇒ 反过来说:树点云没被导线自身的点污染,净空不会被假零点污染。
+
+------------------------------------------------------------
+6.2 跑法
+------------------------------------------------------------
+# 第 1 步:掩码 + 位姿 → 三维导线(方向/容差全自动)
+python fit_cable_3d.py \
+    --cameras out_cable/cameras.json \
+    --masks   data/cabletest/cable_masks \
+    --tree_ply out_cable/tree/first_cleaned.ply \
+    --estimate_dirs auto \
+    --t_max auto --depth_tol auto \
+    --cache_2d /tmp/lines_all.json \
+    --json_out out_cable/wires.json
+
+# 第 2 步:三维导线 + 树点云 → 净空(米)
+python cable_clearance.py \
+    --wires       out_cable/wires.json \
+    --tree_ply    out_cable/tree/first_cleaned.ply \
+    --cameras     out_cable/cameras.json \
+    --cable_masks data/cabletest/cable_masks \
+    --json_out    out_cable/clearance.json \
+    --viz_dir     out_cable/viz --images data/cabletest/images
+
+  方向族:
+    --dirs "NS=0,1,0;EW=1,0,0"          显式给
+    --estimate_dirs "NS=0,1,0"           给种子,让它自己精修(±4° 网格+Nelder-Mead)
+    --estimate_dirs auto                 **种子也自动取**(见 6.4)
+
+------------------------------------------------------------
+6.3 两条路线:什么时候用哪条
+------------------------------------------------------------
+  路线 A(方向族 + 1 自由度扫描)—— 默认用这条
+      fit_cable_3d.py → cable_clearance.py --wires
+      原理:假设线是 3D 直线,在一族方向上做单自由度扫描,
+            用「重投影残差最小 + 线在树前面」两个判据选最优解。
+      输出:一根线 = 一条 3D 直线 + 观测段,净空 = 点到观测段的距离。
+      优点:能给出「哪一根线」的结果;线穿进树冠时靠遮挡判据能判 0。
+      缺点:需要方向先验(可自动取);沿视线方向退化成一条长直线。
+
+  路线 B(掩码 → 合成点云 / 视觉外壳)—— 只在相机与线**不共面**时用
+      cable_hull.py → cable_clearance.py --hull_points
+      原理:把场景铺成均匀体素,逐帧把「投影后不在该帧笔画附近」的体素剔掉,
+            剩下的一坨点 = 这根线的多视角一致形状(用户提的「均匀虚拟点云」)。
+      优点:几乎不需要调参;不用方向先验;掩码里几根线就自然分成几个分量。
+      缺点:外壳是导线的**超集**,点-点距离只是净空的**下界**;
+            相机与线共面时外壳会退化成一张大漏斗,把好几根线吞成一坨。
+
+  路线 B 的跑法:
+      # 第 1 步:掩码 → 合成点云(视觉外壳)
+      python cable_hull.py \
+          --cameras out_cable/cameras.json \
+          --masks   data/cabletest/cable_masks \
+          --cache_2d /tmp/lines_all.json \
+          --tree_ply out_cable/tree/first_cleaned.ply \
+          --out      out_cable/cable_hull.npz \
+          --json_out out_cable/cable_hull.json
+
+      # 第 2 步:外壳 + 树点云 → 净空(下界)
+      python cable_clearance.py \
+          --hull_points out_cable/cable_hull.npz \
+          --tree_ply    out_cable/tree/first_cleaned.ply \
+          --cameras     out_cable/cameras.json \
+          --cable_masks data/cabletest/cable_masks \
+          --json_out    out_cable/clearance_hull.json
+
+      cable_hull.py 空了不会瞎报:status="unknown",并把试过的
+      (τ, 支持度, 测试级别) 组合全写进 tried;退化分量会被标出来。
+
+  实测(cabletest,无人机沿街飞 + 电线沿街走 ⇒ 相机与线共面):
+      路线 A:12 根导线,9 根 partial(净空 0)、2 根 free、1 根 unknown。
+      路线 B:外壳 75.8 万点,主分量 74.2 万点(占 98%),中位半径 2.36 m,
+              z=-1 m 处宽 2.0 m、z=-14 m 处宽 10.8 m(典型漏斗),
+              12 根导线全部被吞进这一个分量 ⇒ **给不出逐根净空**,
+              cable_hull.py 判它 degenerate,cable_clearance.py 报 status=unknown。
+      ⇒ 这个场景用路线 A。路线 B 只在「相机绕着线飞」时才有意义
+        (合成用例:相机有视差时外壳是 0.20 m 的细管,共面时退化成 12.1×3.2×0.1 m 的片)。
+
+  硬规矩:路线 B 的外壳是超集 ⇒ 它**只能报「≤ 某值」**,
+          永远报不出「穿进树冠 ⇒ 0」。要判 0 得靠路线 A 的遮挡判据。
+
+------------------------------------------------------------
+6.4 自动参数:不按场景调参
+------------------------------------------------------------
+  --estimate_dirs auto   方向种子 = 相机轨迹的 PCA 主轴(及其水平法向、世界 X/Y),
+                          每个种子都跑一遍截断灭点目标,取最优的那个。
+                          实测:轨迹主轴 (0.033, 0.999, -0.002),
+                                拟合出的导线方向 (0.008, 0.998, -0.063),差 3.6°(线的下垂角)。
+  --t_max auto           = max(50, 2×p99(相机到轨迹中位的距离) + 20) m。本场景 94.1 m。
+  --depth_tol auto       = max(0.10, 5×树点最近邻中位距) m。本场景 0.175 m。
+                          ⚠️ **必须用全点云算**:抽样会把这个数系统性放大
+                             (全量 116 万点 → 0.035 m;抽 40 万 → 0.061 m;抽 20 万 → 0.084 m),
+                             深度容差一放大,「线在树前面」的判据就松,净空会被判成 0。
+
+  实测(V20/V25):
+    --depth_tol auto 与手调的 0.25 m 结果**逐位一致**;
+    --estimate_dirs auto 与手调方向种子结果**逐位一致**
+      (TRAJ 种子和 Y 种子精修后收敛到同一条直线方向,只是朝向相反);
+    --t_max auto 是唯一会改变结果的参数:
+      26 帧上只改变贪心选取的先后(同一根物理线被检了两次,相距 0.117 m);
+      **207 帧上** 12 根导线里有 5 根的横向位置变了 0.2~1.3 m,
+      每根线「认领」的帧集合也变了(Jaccard 0.05~1.0),
+      但两边的重投影残差总和几乎一样(77.1 px vs 79.3 px),
+      净空结论也一样(最小 0 m,10~11 根判 0)。
+      ⇒ 根因是**相机与导线几乎共面**(无人机沿街飞、线也沿街走)⇒ 导线的横向位置本身
+        就不该确定到优于 1 m。这和路线 B 退化成漏斗是同一个病根。
+        ⇒ 这个场景上,别把单根导线的位置报到优于 1 m;「最小净空 = 0」这个结论是稳的。
+
+------------------------------------------------------------
+6.5 四个必须记住的坑(都真踩过)
+------------------------------------------------------------
+【1】行向量投影约定
+    cameras.json 的 rotation 是 **c2w**,所以 p_cam = (xyz − C) @ R。
+    写成 @ R.T 就把旋转转置了,几何能差 89°。
+
+【2】观测段必须用笔画的**像素范围**截断,不能用它的无限直线
+    导线几乎平行于视线方向时,远处样本全都投影到**灭点**上,
+    而灭点就在那条直线上 ⇒ 垂距照样合格 ⇒ 观测段一路跑到 **193 m 深**。
+    那个深度是「导线与锚点反投影面的交点」,跟相机看到了什么毫无关系。
+    用笔画的两端像素截断之后,深度回到 **8~30 m**,这才对得上场景。
+    ⇒ fit_cable_3d.py 的输出里每帧必须带 line_abc(直线系数)和 ends(两端像素)。
+
+【3】净空是「到**观测线段**的三维距离」,不是到无限直线的垂距
+    垂距完全不管沿导线方向差了多少:一个在导线**后面 6 m**、横向只差 0.1 m
+    的树点,垂距会报 0.1 m,看着像「擦得很近」,其实差了 6 m。
+    cable_clearance.py 两个数都报:min_dist_m(对的)和 infinite_line_perp_m(错的,对比用)。
+
+【4】「穿过树」不能只看最近点距离
+    树点云只有**可见表面**。导线钻进树冠内部时,离那层「壳子」可以好几米,
+    只看最近点会漏判。必须配**遮挡判据**:同一像素邻域(±6 px)里,
+    树表面比导线更靠前 ⇒ 导线在树冠内部/后面 ⇒ 净空判 0。
+
+------------------------------------------------------------
+6.6 输出(clearance.json)
+------------------------------------------------------------
+  wires[].clearance.value_m              净空(米);embedded/partial 为 0.0
+  wires[].clearance.status               free / partial / embedded / unknown
+  wires[].clearance.min_dist_m           树点云到观测线段的原始三维距离
+  wires[].clearance.infinite_line_perp_m 无限直线垂距(错的,只为对比)
+  wires[].clearance.occluded_ratio       被树表面挡住的比例
+  wires[].clearance.observed_len_m       观测到的导线总长(米)
+  wires[].clearance.closest_point_enu    最近的树点(ENU 米)
+  wires[].per_view[]                     每段:帧号、长度、深度范围、距离、遮挡率
+  summary.min_clearance_m                **场景最小净空**(含 embedded/partial 的 0)
+  summary.min_free_clearance_m           只在没穿树的线上取最小值(诊断用)
+  summary                                各状态计数 + 最小净空
+
+  路线 B(--hull_points)额外字段:
+  wires[].clearance.hull_lower_bound_m   严格下界:外壳点 ↔ 树点 的最近距离
+  wires[].clearance.hull_radius_m         外壳点到自身轴线的中位垂距(保守程度)
+  wires[].quality.shape                   tube / cone / sheet / blob
+  wires[].quality.degenerate              退化 → status="unknown",不给数
+  wires[].quality.degenerate_reason       为什么退化(相机共面 / 太肥 / 锥形张开)
+  summary.min_hull_lower_bound_m          所有可用分量的最紧下界
+
+  判定:
+    occluded_ratio > 0.5  → embedded,净空 0
+    0.15 ~ 0.5            → partial, 净空 0
+    ≤ 0.15                → free,   净空 = 最近距离 − 导线半径
+    观测段 < 3 m / 没观测到 → unknown,**不给数**
+
+  ⚠️ 汇总的最小净空**必须把穿树的 0 算进去**:只在 free 里取最小值的话,
+     一根扎进树冠的线会被跳过,汇总会报出「0.0125 m,还有间隙」这种误导性的数。
+     所以 summary 有两个字段:min_clearance_m(场景最小,含 0)和
+     min_free_clearance_m(只算没穿树的线,诊断用)。
+
+------------------------------------------------------------
+6.7 cabletest 实测结果(207 帧全量)
+------------------------------------------------------------
+  导线 0   partial  0        距离 0.0015 m,36% 的段被树挡住
+  导线 1   partial  0        距离 0.0052 m,42%
+  导线 2   partial  0        距离 0.0065 m,39%
+  导线 3   free     0.012 m  最紧的一处「没穿树」的间隙(≈重建噪声)
+  导线 4   partial  0        距离 0.0006 m,47%
+  导线 5   partial  0        距离 0.0078 m,26%
+  导线 6   partial  0        距离 0.0042 m,15%
+  导线 7   partial  0        距离 0.0025 m,43%
+  导线 8   partial  0        距离 0.0101 m,27%
+  导线 9   partial  0        距离 0.0042 m,23%
+  导线 10  free     0.014 m  完全没被遮挡
+  导线 11  unknown  —       从没在任何一个笔画里被观测到
+
+  ⇒ 本场景的最小净空是 **0 m**:12 根里有 9 根直接穿过树冠。
+    最近的树点在 z ≈ -5.3 ~ -6.8 m、沿街 y = 35 ~ 60 m 处 —— 就是导线钻进去的那片树冠。
+    所有非零值都低于重建噪声(2~5 cm),读作「贴着」,不要读作毫米级。
+    ⚠️ 12 根里有 **2 根是同一根物理线**(掩码的粗 blob 两边缘),
+       相距 0.117 m ⇒ 报数量前先合并重复的导线(实际 11 根)。
+
+  全自动参数跑同一套 207 帧(V25):
+    --estimate_dirs auto --t_max auto --depth_tol auto
+    → 12 根:2 根 embedded + 8 根 partial(全 0)、1 根 free 0.009 m、1 根 unknown,
+      **最小净空同样是 0 m**。
+
+  路线 B(视觉外壳)在这个场景上的结果:
+      6 个分量过了 200 点门槛,真正含导线的那一个(74.2 万点,占 98%)被判定 **退化**
+      → status="unknown",**不给数**。另外 2 个小分量也退化;
+      剩下的:1 个 embedded(0 m,96% 被遮挡)、3 个 free(0.019 / 1.95 / 3.48 m),
+      但都不对应任何一根具体的线(离每根导线的轴线 4.5~11.7 m),只是同一坨东西的碎渣。
+      ⇒ 路线 B 在这个场景上答不了这个问题;路线 A 能。
+
+------------------------------------------------------------
+6.8 做不到的事(报告里必须写清)
+------------------------------------------------------------
+- **净空是下界**:树点云只有重建出来的可见表面。树冠背面、没重建出来的
+  细枝都不在里面 ⇒ 真实最小净空可能比报出来的小。
+- **小于重建噪声(~2~5 cm)的净空不可信**:报「≈0 / 擦到了」,别报 0.006 m。
+- **导线按直线建模**:实际是悬链线,跨度大时有偏差,长跨度要分段。
+- **只在导线被看到的帧上算**:被树挡住的段只能是 unknown,不许用延长线顶替。
+- **不做导线半径估计**:半径是输入参数(--wire_radius),不是测出来的。
+- **同一根线可能被检出两次**:扫描是在 t 上做的一维搜索,掩码里同一根线的
+  两条边可能被贪心选成两根(相距 0.117 m)。报数量前必须合并。
+- **单根导线的**横向**位置只能确定到 ~1 m**(相机与导线共面时):
+  换 t 网格(400 m → 94 m)就能让 5 根导线横向差 0.2~1.3 m。
+  ⇒ 结论层面「最小净空 = 0」是稳的;单根导线的位置别报到优于 1 m。
+- **路线 B 在相机与线共面时不可用**:外壳退化成漏斗,只能判 unknown。
+  它给的也只是下界,永远判不出「穿树 ⇒ 0」。
+
+------------------------------------------------------------
+6.9 回归脚本(凭什么说这次改对了)
+------------------------------------------------------------
+  bash regression/run_all.sh          全跑(207 帧那条线约 10 分钟)
+  bash regression/run_all.sh quick    只跑 26 帧那几项(约 3 分钟)
+
+  v20_auto_params.py     自动参数 vs 手调:比的是**几何上的线集合**(垂距<0.15 m),
+                         不是下标(同一根线被检出两次时下标本来就会变)
+  v18_routes.py          两条路线逐根对比(值、status、外壳半径、形状)
+  v23_kernel_full.py    新扫描内核 ≡ 旧内核(207 帧 12 根逐位一致,11.5× 加速)
+  v24_hull_vs_wires.py   外壳分量到底对应哪根导线(证明外壳**包含**导线但粗 60 倍)
+
+  细节见 [README.md](regression/README.md)。
+
+
+============================================================
+Part 7 — Notes
+============================================================
+1) The first column of a YOLO txt is the classid; the last column is the
+   tracking id. --class_ids filters by classid; the id always participates
+   in object naming.
+2) cameras.json's img_name must match the bbox txt stem. If matching
+   fails, use --bbox_mapping to provide an explicit mapping.
+3) For 3DGS scenes with highly variable point density, set --eps <= 0 to
+   auto-estimate eps from the median nearest-neighbor distance.
+4) --project_convention defaults to c2w (matches clean_gs.py). If you
+   see many zero-point objects, try --project_convention w2c.
+5) Lowering --min_points (e.g. 5) helps small objects form a cluster.
+6) merge.py refuses to write into --input_dir; this prevents clobbering
+   the pass1/pass2 originals.

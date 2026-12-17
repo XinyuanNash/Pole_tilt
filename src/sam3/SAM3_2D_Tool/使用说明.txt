@@ -1,0 +1,59 @@
+SAM3 文件夹图片分割工具
+
+这是独立的 2D 分割包，不需要 Room0/Table、跨视图工程或原电脑路径。
+模型代码和权重随包提供；Python/CUDA 运行环境不是免安装的。
+
+一、首次使用
+1. 解压完整文件夹到本地磁盘。不要在压缩包中直接运行。
+2. Windows 需要 NVIDIA 显卡驱动、WSL2 和名为 Ubuntu 的发行版。
+   Ubuntu/Linux 需要 Python 3.10 或 3.11 和 python3-venv。
+   在 Ubuntu 中运行 nvidia-smi，确认能看到 NVIDIA GPU。
+3. 阅读 vendor/SAM_LICENSE。模型和模型代码按该许可分发，不是本工具作者自有权重。
+4. Windows 双击 Setup.bat；Linux 执行 bash setup.sh。
+   首次安装需要网络，安装到工具目录的 .venv，不改变系统 Python。
+   建议使用 16GB 显存等级的 NVIDIA GPU；低显存/CPU 未验证。
+   若机器不满足这些条件，这个包不能承诺双击即用。
+
+二、日常使用
+1. 把要分割的图片放到 input 文件夹，支持子目录。
+2. 用记事本编辑 prompts.txt，每行一个英文物体名称，保存为 UTF-8。
+   例如 chair、table、glass vase。# 开头的行是注释。
+3. Windows 双击 Start.bat；Linux 执行 bash start.sh。
+4. results 中每次创建一个新的 run_时间_进程号 文件夹，不覆盖旧结果。
+   换数据集只需更换 input 里的图片，或修改 config.json 的 input 路径。
+   input 可以是图片目录，也可以是单张图片。output 必须在 input 外。
+
+三、结果
+colored：彩色实例掩码。
+overlay：原图叠加实例颜色。
+ids：16 位 PNG，0 为未识别区域，其余为本张图的实例 ID。
+metadata：每个 ID 的提示词标签、模型分数、面积、框和原文件名。
+prompt_masks：每个提示词的原始候选合并黑白掩码（未做面积过滤）。
+prompt_overlays：对应提示词的红色原图叠加。
+文件名 p001、p002 对应本次 run.json 中词表的第 1、2 项。
+文件名的短哈希用于避免同名图片互相覆盖，metadata 保存原路径。
+ID 仅在单张图内有效；本包不做跨视图统一 ID、深度恢复或 3DGS。
+EXIF 旋转会先转正，输出与转正后的原图对应。
+
+四、电线测试
+把 config.json 的 prompts 改为 prompts_power_lines.txt 即可。
+若目标极细、极小，可以把 min_area_fraction 改为 0、
+min_visible_pixels 改为 1、min_visible_fraction 改为 0。
+这会保留更多碎片，并不保证结果更准确。先看 prompt_masks 原始输出。
+添加词条不修改 sam3.pt，也不需要训练。提示词越多，耗时越长。
+不同提示可能分到同一物体；最终实例图做去重与像素归属处理。
+power line 可能包含杆体，不保证每个提示都能干净分割目标。
+
+五、检查和续跑
+Linux/WSL：.venv/bin/python app.py --check
+小批量：.venv/bin/python app.py --limit 3
+续跑：.venv/bin/python app.py --resume results/run_原时间_原进程号
+修改图片、词表或配置后不能继续旧运行，请开始新运行。
+本包不会自动停止其他 GPU 任务；运行前请检查显存。
+
+六、分发和验证范围
+把这个文件夹完整压缩后发送，包括 weights 和 vendor。
+不要发送 input 中的私人数据、results 或 .venv。
+原生 Windows Python 不作为本版本支持路径；Windows 使用 WSL2。
+安装脚本固定 CUDA 12.1 的 PyTorch 2.3.1 / torchvision 0.18.1。
+实际验证结果见 VALIDATION.json；不把现有环境测试当成全新电脑安装测试。

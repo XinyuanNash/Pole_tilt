@@ -1,0 +1,58 @@
+# Indoor example. Select this file in config.json or copy terms into prompts.txt.
+chair
+sofa
+stool
+table
+cabinet
+shelf
+door
+window
+curtain
+blinds
+wall
+floor
+ceiling
+rug
+carpet
+pillow
+blanket
+lamp
+ceiling light
+fan
+air conditioner
+computer monitor
+computer case
+laptop
+keyboard
+computer mouse
+mouse pad
+phone
+tablet
+speaker
+book
+notebook
+paper
+bottle
+cup
+mug
+glass
+bowl
+plate
+vase
+glass vase
+box
+basket
+bag
+backpack
+trash can
+tissue box
+plant
+flower
+cable
+power strip
+wall outlet
+picture frame
+mirror
+monitor stand
+phone stand
+tablet stand

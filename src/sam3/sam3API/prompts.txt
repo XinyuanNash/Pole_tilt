@@ -1,0 +1,6 @@
+# Default vocabulary for SAM3 batch text-prompt segmentation.
+# One concept per line. Lines starting with # are comments.
+# Compatible with SAM3_2D_Tool/prompts.txt format.
+electrical wire
+power line
+

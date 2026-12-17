@@ -1,0 +1,108 @@
+# =============================================================================
+# 杆塔倾斜角 MQ worker —— 交付给算法平台的**自包含**镜像。
+#
+# 为什么要有这个镜像(而不是直接把 tilt:v1 交上去):
+#   平台自己起容器,只挂 /etc/algorithm/config.yaml 和日志目录,
+#   **不会**挂宿主机上的 Tilt/src。而 tilt:v1 是「纯环境镜像」—— 代码和权重
+#   (8.3G)靠运行时 bind mount,交给平台直接跑不起来。
+#   所以这里把代码和权重烤进镜像,镜像约 28G。
+#
+# 镜像名按平台约定:<姓名首字母缩写>-<算法名>:<主>.<次>.<修>,例如 hxy-tilt:1.0.0
+#
+# 构建(上下文含 8.3G 代码+权重,慢):
+#     bash scripts/build_worker_image.sh
+# 见那个脚本的说明 —— 本机 docker 没装 buildx,只有 legacy builder,
+# 而 legacy builder 只认「上下文根目录」的 .dockerignore,不看
+# docker/Dockerfile.worker.dockerignore(那个文件是给装了 buildx 的机器用的)。
+# 装了 buildx 的机器可以直接:
+#     docker build -f docker/Dockerfile.worker -t hxy-tilt:1.0.0 .
+# =============================================================================
+#
+# 基础镜像用 tilt:v1 —— 它已经装好了 numpy<2 / plyfile / open3d / torch,
+# 重建一遍要重新下 open3d(几百 MB)且慢十倍。
+# 想从零复现就换成 sam3 基础镜像(下面那行),构建结果等价:
+#   ARG BASE_IMAGE=your-registry/sam3-base:22.04
+ARG BASE_IMAGE=tilt:v1
+FROM ${BASE_IMAGE}
+
+# -----------------------------------------------------------------------------
+# 平台契约(SDK README §4)。平台登记镜像时读这些 LABEL。
+#   type      = classification —— 输出的是角度这类标量结果,不是检测框。
+#   timeout   = 1800 —— 一条管线实测 60~270s,给足余量。
+#   label_en  = tilt —— 必须和 worker 报的结果项 label 一致(worker 里
+#                TILT_WORKER_LABEL,默认 tilt),也必须和平台下发的 type_list
+#                对得上;平台那边要重新登记成这个 label。
+#                ⚠️ 同一时刻一个 label_en 在全平台只能绑一个容器,登记前先确认没被占。
+#   attributes = 出参属性声明 —— 结果项里 attributes.tilt_block 就是这个值:
+#                杆塔与竖直方向的夹角(度),0° = 完全竖直。
+# -----------------------------------------------------------------------------
+LABEL com.algo.platform.spec.version="1.0" \
+      com.algo.platform.type="classification" \
+      com.algo.platform.description="杆塔倾斜角(VGGT-Omega + SAM3 + 点云拟合)" \
+      com.algo.platform.contract.params='[{"name":"ground_inlier_dist","type":"float","required":false,"default":0.02,"range":"0.0~1.0","description":"地面平面内点阈值"},{"name":"layer_bootstrap","type":"int","required":false,"default":400,"range":"0~2000","description":"杆轴自助法重采样次数"}]' \
+      com.algo.platform.contract.labels='[{"label_en":"tilt","label_cn_default":"杆塔倾斜角","shape":"polygon","attributes":[{"name":"tilt_block","type":"string","example":"4.54","description":"杆塔与竖直方向的夹角(度),数值文本,0° = 完全竖直"}]}]' \
+      com.algo.platform.timeout="1800"
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    TILT_ROOT=/tilt \
+    TILT_SRC=/tilt/src \
+    PYTHONPATH=/tilt/src:/tilt/sdk:/tilt/src/sam3:/tilt/src/vggt/vggt-omega:/tilt/src/sam3/sam3API \
+    SAM3_PKG_PATH=/tilt/src/sam3 \
+    SAM3_CHECKPOINT=/tilt/src/sam3/facebook/sam3/sam3.pt \
+    SAM3_BPE=/tilt/src/sam3/sam3/assets/bpe_simple_vocab_16e6.txt.gz \
+    VGGT_ROOT=/tilt/src/vggt/vggt-omega \
+    VGGT_CHECKPOINT=/tilt/src/vggt/vggt-omega/weight/vggt_omega_1b_512.pt \
+    GSCLEAN_HOME=/tilt/src/gsclean \
+    TILT_JOBS_ROOT=/tilt/work
+
+# -----------------------------------------------------------------------------
+# algorithm_sdk 的运行时依赖。tilt:v1 里没有(那边不做 MQ),纯 wheel,
+# 不会动 numpy / torch。装不上就在下面直接 build 失败 —— 宁可构建失败,
+# 也不要一个跑起来才发现连不上 Redis 的镜像。
+# -----------------------------------------------------------------------------
+ARG PIP_INDEX_URL=https://mirrors.nju.edu.cn/pypi/web/simple
+RUN set -eux; \
+    pip install --no-cache-dir "redis>=5,<8" "pika>=1.3.2,<2"; \
+    python -c "import numpy,redis,pika; \
+assert numpy.__version__.startswith('1.'), numpy.__version__; \
+print('[tilt-worker] numpy', numpy.__version__, '| redis', redis.__version__, \
+'| pika', pika.__version__)"
+
+# -----------------------------------------------------------------------------
+# 代码和权重**烤进镜像**:平台只挂 config.yaml,不挂 Tilt/src。
+# 这一步是整个镜像最大的部分(约 8.3G)。
+# ⚠️ src/data/ 是历史测试产物(6.1G),worker 用不到,已由
+#    docker/Dockerfile.worker.dockerignore 排除。
+# -----------------------------------------------------------------------------
+COPY src/ /tilt/src/
+COPY scripts/ /tilt/scripts/
+COPY README.md /tilt/README.md
+COPY MANIFEST.md /tilt/MANIFEST.md
+
+# -----------------------------------------------------------------------------
+# algorithm_sdk 单独放 /tilt/sdk —— **不**跟 vendor/ 混在一起:
+# vendor/ 里还有一份 vendored plyfile.py,一旦把 vendor/ 整个加进 PYTHONPATH,
+# 那份 plyfile 会盖掉 site-packages 里装好的版本。单独一个目录,谁也不影响谁。
+# (来源:algorithm-sdk-main/src/algorithm_sdk,靠 scripts/sync_sdk.sh 同步)
+# -----------------------------------------------------------------------------
+COPY vendor/algorithm_sdk /tilt/sdk/algorithm_sdk
+
+RUN set -eux; \
+    chmod +x /tilt/scripts/*.sh 2>/dev/null || true; \
+    mkdir -p /sam3_xy/sam3_xy /tilt/work /var/log/algorithm; \
+    ln -sfn /tilt/src/sam3 /sam3_xy/sam3_xy/sam3; \
+    ln -sfn /tilt/src/vggt /vggt; \
+    ln -sfn /tilt/src/gsclean /gsclean; \
+    python -c "import sys; sys.path.insert(0,'/tilt/src'); sys.path.insert(0,'/tilt/sdk'); \
+import algorithm_sdk, tilt_api.worker; print('[tilt-worker] 导入 OK')"
+
+COPY docker/entrypoint.sh /usr/local/bin/tilt-entrypoint.sh
+RUN chmod +x /usr/local/bin/tilt-entrypoint.sh
+
+WORKDIR /tilt
+
+ENTRYPOINT ["/usr/local/bin/tilt-entrypoint.sh"]
+CMD ["tilt-worker"]

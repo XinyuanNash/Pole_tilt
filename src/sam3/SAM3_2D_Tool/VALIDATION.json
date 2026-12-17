@@ -1,0 +1,17 @@
+{
+  "core_tests_passed": 5,
+  "real_inference": {
+    "images": 1,
+    "text_prompts": 4,
+    "original_prompt_mask_equality": true,
+    "own_bundled_model_code": true,
+    "own_bundled_weights": true
+  },
+  "tested_runtime": "WSL Ubuntu, existing Python 3.10, torch 2.3.1+cu121, torchvision 0.18.1+cu121, NVIDIA RTX 4080 SUPER",
+  "limitations": [
+    "Clean-machine setup script has not been executed in a fresh environment",
+    "Native Windows Python is not supported in this package",
+    "CPU-only and low-VRAM execution are not validated"
+  ],
+  "checkpoint_sha256": "9999e2341ceef5e136daa386eecb55cb414446a00ac2b55eb2dfd2f7c3cf8c9e"
+}
