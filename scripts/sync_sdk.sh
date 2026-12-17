@@ -14,12 +14,10 @@
 # =============================================================================
 set -euo pipefail
 
-# algorithm-sdk 是算法平台内部提供的 SDK,不在本仓库里(见 THIRD_PARTY.md)。
-# 把它的源码放在本仓库旁边的 algorithm-sdk/ 下,或用 SRC_ROOT 覆盖。
-SRC_ROOT=${SRC_ROOT:-"$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/../algorithm-sdk"}
+SRC_ROOT=${SRC_ROOT:-"$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.."}
 TILT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-SDK_SRC="$SRC_ROOT/src/algorithm_sdk"
+SDK_SRC="$SRC_ROOT/algorithm-sdk-main/src/algorithm_sdk"
 # 注意:vendor/ 里还有一份 vendored plyfile.py,**不要**把 vendor/ 整个加进 PYTHONPATH ——
 # 那份 plyfile 会盖掉 site-packages 里装好的版本。
 # 镜像里把 SDK 单独 COPY 到 /tilt/sdk/algorithm_sdk,PYTHONPATH 只加 /tilt/sdk。
@@ -46,7 +44,7 @@ rsync "${RSYNC_OPTS[@]}" \
     "$SDK_SRC/" "$DST/"
 
 # 记一下版本,排查「镜像里的 SDK 是哪一版」时用
-grep -m1 '^version' "$SRC_ROOT/pyproject.toml" \
+grep -m1 '^version' "$SRC_ROOT/algorithm-sdk-main/pyproject.toml" \
     | sed 's/^version *= *//' | tr -d '"' > "$DST/VERSION" || true
 
 say "完成:"

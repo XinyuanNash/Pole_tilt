@@ -15,8 +15,8 @@ if [[ ! -d "$TILT_SRC/gsclean" || ! -d "$TILT_SRC/sam3" || ! -d "$TILT_SRC/vggt"
     cat >&2 <<'EOF'
 
     docker run --rm --gpus all --ipc=host \
-      -v /path/to/pole-tilt/src:/tilt/src \
-      -v /path/to/pole-tilt/work:/tilt/work \
+      -v /path/to/Tilt/src:/tilt/src \
+      -v /path/to/Tilt/work:/tilt/work \
       tilt:v1 verify
 
 EOF

@@ -4,11 +4,11 @@
     用法(容器里,推荐):
     docker run --rm --gpus all --ipc=host \
       -e CUDA_VISIBLE_DEVICES=1 \
-      -v /path/to/pole-tilt/src:/tilt/src \
-      -v /path/to/pole-tilt/scripts:/tilt/scripts \
-      -v /path/to/algorithm-sdk/src/algorithm_sdk:/tilt/sdk/algorithm_sdk:ro \
-      -v /path/to/pole-tilt/data:/tilt/data:ro \
-      -v /path/to/pole-tilt/work:/tilt/work \
+      -v /path/to/Tilt/src:/tilt/src \
+      -v /path/to/Tilt/scripts:/tilt/scripts \
+      -v /path/to/Tilt/vendor/algorithm_sdk:/tilt/sdk/algorithm_sdk:ro \
+      -v /path/to/Tilt/data:/tilt/data:ro \
+      -v /path/to/Tilt/work:/tilt/work \
       tilt:v1-sdk python /tilt/scripts/check_tilt_worker.py
 
     参数:

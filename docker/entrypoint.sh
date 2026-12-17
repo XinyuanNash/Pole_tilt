@@ -38,12 +38,12 @@ MOUNT_HINT='
 本镜像是纯环境镜像,代码和权重不在镜像里,需要挂载宿主机的 Tilt/src:
 
     docker run --rm -it --gpus all --ipc=host \
-      -v /path/to/pole-tilt/src:/tilt/src \
-      -v /path/to/pole-tilt/work:/tilt/work \
+      -v /path/to/Tilt/src:/tilt/src \
+      -v /path/to/Tilt/work:/tilt/work \
       tilt:v1 <mode>
 
 或者直接用 compose(已经配好挂载):
-    cd /path/to/pole-tilt/docker && docker-compose up -d
+    cd /path/to/Tilt/docker && docker-compose up -d
 '
 need_src() {
     if [[ ! -d "$TILT_SRC/gsclean" || ! -d "$TILT_SRC/sam3" || ! -d "$TILT_SRC/vggt" ]]; then

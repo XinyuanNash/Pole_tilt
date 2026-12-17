@@ -19,14 +19,12 @@
 # =============================================================================
 set -euo pipefail
 
-# 上游三个仓库放在哪:SRC_ROOT/sam3、SRC_ROOT/vggt、SRC_ROOT/gsclean。
-# 默认取本仓库旁边的 upstream/ 目录(下载地址见 THIRD_PARTY.md)。
-SRC_ROOT=${SRC_ROOT:-"$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/../upstream"}
+SRC_ROOT=${SRC_ROOT:-"$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.."}
 TILT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-SAM3_SRC="$SRC_ROOT/sam3"
+SAM3_SRC="$SRC_ROOT/sam3_xy/sam3_xy/sam3"
 VGGT_SRC="$SRC_ROOT/vggt"
-GSCLEAN_SRC="$SRC_ROOT/gsclean"
+GSCLEAN_SRC="$SRC_ROOT/3dgs/gsclean"
 
 DRY_RUN=0
 [[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1

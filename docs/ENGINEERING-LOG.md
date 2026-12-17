@@ -1,14 +1,16 @@
 <!--
-  这是**原开发环境的工程日志**(96K,踩坑记录都在这),原样搬过来,没改内容。
-  里面出现的本机绝对路径(`/data3/...`、容器名、内部端口)是当时的开发机环境;
+  这是**原开发环境**的工程日志(Tilt/README.md),内容原样搬过来,
+  只把里面的本机绝对路径换成了占位符(`/path/to/...`),
+  容器名、内部端口、镜像地址仍是当时的开发机环境。
   公开仓库里以 [README.md](../README.md) 为准。
+
   章节速查:§6.2 API 端点 / §6.7 帧序契约 / §6.7.1 VGGT 常驻服务 /
             §6.9 精度误差 / §6.11 MQ worker / §7 已知耦合与坑
 -->
 
 # Tilt —— VGGT-Ω + SAM3 + 3DGS 杆塔倾斜 统一容器
 
-把三部分代码 + 权重**复制**到一起(`/data3/personal/huxinyuan/hxy/Tilt/`),并做成**一个** docker 镜像,
+把三部分代码 + 权重**复制**到一起(`/path/to/Tilt/`),并做成**一个** docker 镜像,
 为后续整理成 pipeline 做准备。
 
 > **原始代码零改动。** `Tilt/src/` 下的一切都是副本;三份原始目录
@@ -136,7 +138,7 @@ GSCLEAN_HOME=/tilt/src/gsclean
 ### 4.1 构建
 
 ```bash
-cd /data3/personal/huxinyuan/hxy/Tilt
+cd /path/to/Tilt
 
 # 构建。上下文只有几十 KB(src/、weights/ 被 .dockerignore 排除),
 # 约 4 秒出镜像,成品 19.4GB。
@@ -156,7 +158,7 @@ docker build -f docker/Dockerfile.tilt -t tilt:v1 .
 
 ```bash
 #   注意:本机没有 `docker compose` 插件,用的是独立的 docker-compose v2.23 二进制
-cd /data3/personal/huxinyuan/hxy/Tilt/docker
+cd /path/to/Tilt/docker
 docker-compose up -d && docker-compose logs -f tilt
 ```
 
@@ -167,7 +169,7 @@ docker-compose up -d && docker-compose logs -f tilt
 还有一个 `tilt-api` 服务(端口 **8012**,杆塔倾斜角 API,见 §6),要单独起:
 
 ```bash
-cd /data3/personal/huxinyuan/hxy/Tilt/docker
+cd /path/to/Tilt/docker
 docker-compose up -d tilt-api
 ```
 
@@ -180,8 +182,8 @@ docker-compose up -d tilt-api
 
 ```bash
 docker run --rm -it --gpus all --ipc=host \
-  -v /data3/personal/huxinyuan/hxy/Tilt/src:/tilt/src \
-  -v /data3/personal/huxinyuan/hxy/Tilt/work:/tilt/work \
+  -v /path/to/Tilt/src:/tilt/src \
+  -v /path/to/Tilt/work:/tilt/work \
   tilt:v1 shell
 ```
 
@@ -203,13 +205,13 @@ docker run --rm -it --gpus all --ipc=host \
 
 ```bash
 docker run --rm --gpus all --ipc=host \
-  -v /data3/personal/huxinyuan/hxy/Tilt/src:/tilt/src \
-  -v /data3/personal/huxinyuan/hxy/Tilt/work:/tilt/work \
+  -v /path/to/Tilt/src:/tilt/src \
+  -v /path/to/Tilt/work:/tilt/work \
   tilt:v1 verify          # 轻量
 
 docker run --rm --gpus all --ipc=host \
-  -v /data3/personal/huxinyuan/hxy/Tilt/src:/tilt/src \
-  -v /data3/personal/huxinyuan/hxy/Tilt/work:/tilt/work \
+  -v /path/to/Tilt/src:/tilt/src \
+  -v /path/to/Tilt/work:/tilt/work \
   tilt:v1 verify --full   # 额外真的把 SAM3 权重 load 到 GPU
 ```
 
@@ -264,7 +266,7 @@ pole / ground 两套点云清洗 → 用地面点云定「上方向」→ 输出
 ### 6.1 起服务
 
 ```bash
-cd /data3/personal/huxinyuan/hxy/Tilt/docker
+cd /path/to/Tilt/docker
 docker-compose up -d tilt-api
 curl -s http://127.0.0.1:8012/api/health | python3 -m json.tool
 ```
@@ -453,14 +455,14 @@ print(job["result"]["tilt_block"])
 
 ```bash
 curl -s -X POST http://127.0.0.1:8012/api/tilt/jobs \
-  -F 'files=@/data3/personal/huxinyuan/hxy/Tilt/data/pole1/images/frame_0000.png' \
-  -F 'files=@/data3/personal/huxinyuan/hxy/Tilt/data/pole1/images/frame_0001.png' \
-  -F 'files=@/data3/personal/huxinyuan/hxy/Tilt/data/pole1/images/frame_0002.png' \
-  -F 'files=@/data3/personal/huxinyuan/hxy/Tilt/data/pole1/images/frame_0003.png' \
-  -F 'files=@/data3/personal/huxinyuan/hxy/Tilt/data/pole1/images/frame_0004.png' \
-  -F 'files=@/data3/personal/huxinyuan/hxy/Tilt/data/pole1/images/frame_0005.png' \
-  -F 'files=@/data3/personal/huxinyuan/hxy/Tilt/data/pole1/images/frame_0006.png' \
-  -F 'files=@/data3/personal/huxinyuan/hxy/Tilt/data/pole1/images/frame_0007.png' \
+  -F 'files=@/path/to/Tilt/data/pole1/images/frame_0000.png' \
+  -F 'files=@/path/to/Tilt/data/pole1/images/frame_0001.png' \
+  -F 'files=@/path/to/Tilt/data/pole1/images/frame_0002.png' \
+  -F 'files=@/path/to/Tilt/data/pole1/images/frame_0003.png' \
+  -F 'files=@/path/to/Tilt/data/pole1/images/frame_0004.png' \
+  -F 'files=@/path/to/Tilt/data/pole1/images/frame_0005.png' \
+  -F 'files=@/path/to/Tilt/data/pole1/images/frame_0006.png' \
+  -F 'files=@/path/to/Tilt/data/pole1/images/frame_0007.png' \
   -F 'wait_seconds=600' | python3 -m json.tool
 ```
 
@@ -1791,8 +1793,8 @@ docker build -f docker/Dockerfile.tilt -t tilt:v1 .
 
 # 跑起来(必须挂 src)
 docker run --rm -it --gpus all --ipc=host \
-  -v /data3/personal/huxinyuan/hxy/Tilt/src:/tilt/src \
-  -v /data3/personal/huxinyuan/hxy/Tilt/work:/tilt/work \
+  -v /path/to/Tilt/src:/tilt/src \
+  -v /path/to/Tilt/work:/tilt/work \
   tilt:v1 shell
 ```
 
